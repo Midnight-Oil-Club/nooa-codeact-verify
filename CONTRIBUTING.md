@@ -25,7 +25,7 @@
 
 1. 在 `fake_llm_server.py` 新增一個函式，簽名是 `(n: int) -> tuple[dict, str]`：`n` 是第幾次請求（從 0 開始），回傳 assistant 訊息和 `finish_reason`。
 2. 把它登記到 `SCENARIOS`，鍵是 `fake-<名稱>`。
-3. 在 `verify_codeact.py` 的 `SCENARIO_CONFIGS` 加上對應的 `CodeActConfig`，並把名稱加進 `--scenario` 的選項。
+3. 在 `verify_codeact.py` 的 `SCENARIO_CONFIGS` 加上對應的 `CodeActConfig`（`--scenario` 的選項會自動包含它）。需要 HTTP 錯誤時，情境函式回傳狀態碼整數即可。
 4. 執行並把輸出存到 `results/baseline/<名稱>.log`。
 5. 在 PR 說明寫清楚：這個情境要驗證哪個分支、對應 NOOA 原始碼的哪個位置（`檔案:行號`）、預期與實際結果。
 
@@ -61,4 +61,4 @@
 
 ## 升級 NOOA 版本
 
-腳本 patch 了 NOOA 的內部類別。升級 `requirements.txt` 的 commit 時，請重跑三個基準情境，並比對 `results/baseline/` 的輸出。行為有變就在 PR 裡列出差異。
+腳本 patch 了 NOOA 的內部類別。升級 `requirements.txt` 的 commit 時，請重跑所有基準情境，並比對 `results/baseline/` 的輸出。行為有變就在 PR 裡列出差異。

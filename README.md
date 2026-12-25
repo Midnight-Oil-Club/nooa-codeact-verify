@@ -14,9 +14,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 原始碼分析（commit `158b835`） | 完成 |
-| 腳本化假 LLM 的三個情境 | 完成，紀錄在 [results/baseline/](results/baseline/) |
+| 腳本化假 LLM 的八個情境 | 完成，紀錄在 [results/baseline/](results/baseline/) |
 | 真實本機模型 | **尚未執行**（[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)） |
-| 其餘分支（API 錯誤、cell 逾時、多重工具呼叫等） | 尚未驗證（[#2](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/2)、[#3](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/3)、[#4](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/4)） |
+| 其餘分支（多重工具呼叫、cell 逾時、AST 檢查等） | 尚未驗證（[#3](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/3)、[#4](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/4)） |
 
 ## 這個 repo 有什麼
 
@@ -24,7 +24,7 @@
 |---|---|
 | `verify_codeact.py` | 執行一次 CodeAct 生成方法，印出迴圈記錄的每個事件，以及計數器（`iteration`、`error_count`、純文字次數、結果驗證錯誤）每次變化的時間點 |
 | `fake_llm_server.py` | OpenAI 相容的腳本化伺服器。它不是模型，每個情境是一串固定的回覆，用來穩定地觸發迴圈的各個分支 |
-| `results/baseline/` | 三個腳本化情境的完整輸出 |
+| `results/baseline/` | 八個腳本化情境的完整輸出 |
 | `docs/` | 驗證計劃與 PoC 計劃 |
 
 ## 安裝
@@ -59,15 +59,13 @@ python verify_codeact.py --model openai/<模型 id> --api-base http://localhost:
 ```bash
 python fake_llm_server.py --port 8765 &
 python verify_codeact.py --scenario branches
-python verify_codeact.py --scenario nonstop
-python verify_codeact.py --scenario loopguard
 ```
 
-同一個情境重跑前要重啟假伺服器，因為它按情境計數回覆。
+可用的情境：`branches`、`nonstop`、`loopguard`、`textonly`、`retrylimit`、`badresult`、`truncated`、`apierror`。每次執行都會從該情境的第一個回覆開始，不需要重啟假伺服器。
 
 ## 已驗證的結果
 
-以下三項都來自腳本化假伺服器（真正的 HTTP 請求經過 LiteLLM），不是真實模型。完整輸出在 [results/baseline/](results/baseline/)。
+以下都來自腳本化假伺服器（真正的 HTTP 請求經過 LiteLLM），不是真實模型。完整輸出在 [results/baseline/](results/baseline/)。
 
 | 情境 | 結果 | 說明 |
 |---|---|---|
@@ -87,9 +85,23 @@ python verify_codeact.py --scenario loopguard
 | 6 | `return_result` 型別錯誤 | `result_errors` 變 1（獨立預算），`error_count` 不變 |
 | 7 | `return_result({"result": "answer"})` | 字串被解析成 session 裡的變數 `answer`，驗證通過 |
 
+### 終止條件
+
+每個情境都讓假伺服器每回合重複同一種回覆，設定用預設值，`max_iterations` 設成 20 以免它先生效。五個情境都在第 3 個回合結束。
+
+| 情境 | 模型每回合的回覆 | 結束時的例外 | 用完的預算 |
+|---|---|---|---|
+| `textonly` | 純文字，沒有工具呼叫 | `TextOnlyLimitExceeded` | `max_consecutive_text_only=3` |
+| `retrylimit` | 呼叫不存在的工具 | `RetryLimitExceeded` | `max_retries=3` |
+| `badresult` | `return_result` 型別錯誤 | `ResultValidationLimitExceeded` | `max_result_retries`（預設是 `max_retries - 1`，也就是 2 次重試） |
+| `truncated` | 被輸出上限截斷的工具呼叫 | `OutputTokensExhausted` | 截斷修復上限 2 次，同時 `max_retries` 也到 3 |
+| `apierror` | HTTP 500 | `GenerationError` | API 錯誤的連續計數（上限是 `max_retries`） |
+
+這五種預算互相獨立：`textonly`、`badresult`、`apierror` 結束時 `error_count` 都還是 0。逐項觀察見[驗證計劃](docs/verification-plan.md)第 5 節。
+
 ### 重要發現：預設設定下迴圈可能不會停
 
-`CodeActConfig` 的預設值是 `max_iterations=None`、`loop_guard=None`，而且 cell 內的例外不計入 `max_retries`。所以模型如果一直寫出會報錯的程式碼、又不呼叫 `return_result`，迴圈本身沒有終止條件。`nonstop` 情境證實了前半段（8 個失敗 cell 後 `error_count` 仍是 0）。使用時請明確設定 `max_iterations`，並考慮開啟 `loop_guard`。
+`CodeActConfig` 的預設值是 `max_iterations=None`、`loop_guard=None`，而且 cell 內的例外不計入 `max_retries`。所以模型如果一直寫出會報錯的程式碼、又不呼叫 `return_result`，迴圈本身沒有終止條件。`nonstop` 情境證實了前半段（8 個失敗 cell 後 `error_count` 仍是 0）。上面五個終止條件擋的都是別種行為，沒有一個會被「不斷執行失敗的 cell」觸發。使用時請明確設定 `max_iterations`，並考慮開啟 `loop_guard`。
 
 ## 安全提醒
 

@@ -1,8 +1,8 @@
 """Scripted OpenAI-compatible chat server for exercising the CodeAct loop.
 
 Not a model: each scenario is a fixed list of replies, served in order. The
-scenario is chosen by the request's model name (fake-branches, fake-nonstop,
-fake-loopguard). Stdlib only.
+scenario is chosen by the request's model name (fake-<scenario>, see SCENARIOS).
+Stdlib only.
 
     python fake_llm_server.py --port 8765
 """
@@ -76,7 +76,44 @@ def loopguard(n: int) -> tuple[dict, str]:
     return _tool("execute_python", {"code": code}, n), "tool_calls"
 
 
-SCENARIOS = {"fake-branches": branches, "fake-nonstop": nonstop, "fake-loopguard": loopguard}
+# ── scenarios that end because a budget runs out ────────────────────────────
+
+
+def textonly(n: int) -> tuple[dict, str]:
+    """Plain text every turn, never a tool call."""
+    return _text(f"The total is 60 and there are 3 items. (reply {n})"), "stop"
+
+
+def retrylimit(n: int) -> tuple[dict, str]:
+    """A tool that does not exist, every turn: a harness error each time."""
+    return _tool("lookup_price", {"item": "apple"}, n), "tool_calls"
+
+
+def badresult(n: int) -> tuple[dict, str]:
+    """A return_result value of the wrong type, every turn."""
+    return _tool("return_result", {"result": {"total": f"wrong {n}", "count": 3}}, n), "tool_calls"
+
+
+def truncated(n: int) -> tuple[dict, str]:
+    """A tool call cut off by the output limit, every turn."""
+    return _tool("execute_python", '{"code": "total = sum(self.price(i) for i in ite', n), "length"
+
+
+def apierror(n: int) -> int:
+    """HTTP 500 on every request."""
+    return 500
+
+
+SCENARIOS = {
+    "fake-branches": branches,
+    "fake-nonstop": nonstop,
+    "fake-loopguard": loopguard,
+    "fake-textonly": textonly,
+    "fake-retrylimit": retrylimit,
+    "fake-badresult": badresult,
+    "fake-truncated": truncated,
+    "fake-apierror": apierror,
+}
 
 
 def _sse(chunk: dict) -> bytes:
@@ -87,6 +124,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_: object) -> None:  # keep the terminal quiet
         pass
 
+    def do_GET(self) -> None:  # noqa: N802
+        """GET /reset/<scenario> starts that scenario's replies from the first one."""
+        if self.path.startswith("/reset/"):
+            _counter.pop(self.path.removeprefix("/reset/"), None)
+            self.send_response(204)
+            self.end_headers()
+            return
+        self.send_error(404)
+
     def do_POST(self) -> None:  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         model = str(body.get("model", "")).split("/")[-1]
@@ -96,7 +142,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         n = _counter[model]
         _counter[model] += 1
-        message, finish = scenario(n)
+        reply = scenario(n)
+        if isinstance(reply, int):  # the scenario asks for an HTTP error
+            payload = json.dumps(
+                {"error": {"message": f"scripted failure {n}", "type": "server_error"}}
+            ).encode()
+            self.send_response(reply)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        message, finish = reply
         base = {"id": f"chatcmpl-{n}", "created": int(time.time()), "model": model}
         usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
 
@@ -139,5 +196,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     port = parser.parse_args().port
-    print(f"fake LLM on http://127.0.0.1:{port}/v1  scenarios: {', '.join(SCENARIOS)}")
+    names = ", ".join(name.removeprefix("fake-") for name in SCENARIOS)
+    print(f"fake LLM on http://127.0.0.1:{port}/v1  scenarios: {names}")
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

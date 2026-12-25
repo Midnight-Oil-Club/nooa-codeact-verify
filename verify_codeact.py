@@ -14,8 +14,7 @@ Any OpenAI-compatible server (LM Studio, llama.cpp, vLLM):
 
 Scripted scenarios (start fake_llm_server.py first):
     python verify_codeact.py --scenario branches
-    python verify_codeact.py --scenario nonstop
-    python verify_codeact.py --scenario loopguard
+    python verify_codeact.py --scenario <name>     # --help lists them
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import time
+import urllib.request
 
 from pydantic import BaseModel
 
@@ -34,6 +34,7 @@ with hidden:
     from nooa.runtime.event_manager import EventManager
     from nooa.strategies.codeact import CodeActSession
     from nooa.unifiedllm.registry import get_llm_client
+    from nooa.unifiedllm.retry_config import RetryConfig
 
 PRICES = {"apple": 10, "pear": 20, "plum": 30}
 
@@ -188,7 +189,15 @@ SCENARIO_CONFIGS = {
     "loopguard": CodeActConfig(
         max_iterations=20, loop_guard=LoopGuardConfig(repeat_threshold=3, window=10)
     ),
+    # The five below keep every budget at its default; max_iterations is set
+    # high so that it cannot be the reason the run ends.
+    "textonly": CodeActConfig(max_iterations=20),
+    "retrylimit": CodeActConfig(max_iterations=20),
+    "badresult": CodeActConfig(max_iterations=20),
+    "truncated": CodeActConfig(max_iterations=20),
+    "apierror": CodeActConfig(max_iterations=20),
 }
+SCENARIOS = [name for name in SCENARIO_CONFIGS if name != "real"]
 
 
 async def main() -> int:
@@ -196,7 +205,7 @@ async def main() -> int:
     parser.add_argument("--model", help="LiteLLM model string, e.g. ollama_chat/qwen2.5-coder:14b")
     parser.add_argument("--api-base", help="Endpoint of the local server")
     parser.add_argument("--api-key", default=None)
-    parser.add_argument("--scenario", choices=["branches", "nonstop", "loopguard"],
+    parser.add_argument("--scenario", choices=SCENARIOS,
                         help="Use the scripted fake server instead of a real model")
     parser.add_argument("--fake-port", type=int, default=8765)
     parser.add_argument("--max-tokens", type=int, default=4096)
@@ -204,11 +213,19 @@ async def main() -> int:
 
     if args.scenario:
         mode = args.scenario
+        fake = f"http://127.0.0.1:{args.fake_port}"
+        try:  # start the scenario's replies from the first one
+            urllib.request.urlopen(f"{fake}/reset/fake-{mode}", timeout=5).close()
+        except OSError as exc:
+            parser.error(f"fake server not reachable at {fake} ({exc}); start fake_llm_server.py")
         llm = get_llm_client(
-            f"openai/fake-{args.scenario}",
-            api_base=f"http://127.0.0.1:{args.fake_port}/v1",
+            f"openai/fake-{mode}",
+            api_base=f"{fake}/v1",
             api_key="none",
             max_tokens=args.max_tokens,
+            # No endpoint-level retries: every failure reaches the CodeAct loop,
+            # so the loop's own budget is what is being observed.
+            retry_config=RetryConfig(max_retries=0, rate_limit_extra_retries=0),
         )
     elif args.model:
         mode = "real"
@@ -220,6 +237,11 @@ async def main() -> int:
         llm = get_llm_client(args.model, **overrides)
     else:
         parser.error("give --model (real local model) or --scenario (fake server)")
+
+    # LiteLLM prints a coloured help banner on every failed request.
+    import litellm
+
+    litellm.suppress_debug_info = True
 
     install_instrumentation()
     config = SCENARIO_CONFIGS[mode]

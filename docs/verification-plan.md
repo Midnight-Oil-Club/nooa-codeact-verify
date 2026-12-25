@@ -55,11 +55,11 @@
 | B7 | `return_result` 傳變數名稱字串 | 從 session 解析出變數 | `codeact.py:2524` | 已驗證（`branches`） |
 | B8 | 相同的失敗 cell 重複 | 擋下，再重複就停止 | `loop_guard.py` | 已驗證（`loopguard`） |
 | B9 | 達到 `max_iterations` | 丟 `IterationLimitExceeded` | `codeact.py:552` | 已驗證（`nonstop`） |
-| B10 | 連續 3 次純文字 | 丟 `TextOnlyLimitExceeded` | `codeact.py:1458` | 讀碼推論 |
-| B11 | 連續 harness 錯誤達 `max_retries` | 丟 `RetryLimitExceeded` | `codeact.py:595` | 讀碼推論 |
-| B12 | `return_result` 驗證失敗超過預算 | 丟 `ResultValidationLimitExceeded` | `codeact.py:2524` | 讀碼推論 |
-| B13 | 截斷超過 2 次 | 丟 `OutputTokensExhausted` | `codeact.py:1289` | 讀碼推論 |
-| B14 | LLM API 連續錯誤 | 獨立計數，達上限丟 `GenerationError` | `codeact.py:1256` | 讀碼推論 |
+| B10 | 連續 3 次純文字 | 丟 `TextOnlyLimitExceeded` | `codeact.py:1458` | 已驗證（`textonly`） |
+| B11 | 連續 harness 錯誤達 `max_retries` | 丟 `RetryLimitExceeded` | `codeact.py:595` | 已驗證（`retrylimit`） |
+| B12 | `return_result` 驗證失敗超過預算 | 丟 `ResultValidationLimitExceeded` | `codeact.py:2524` | 已驗證（`badresult`） |
+| B13 | 連續截斷 3 次 | 丟 `OutputTokensExhausted` | `codeact.py:1289` | 已驗證（`truncated`） |
+| B14 | LLM API 連續錯誤 | 獨立計數，達上限丟 `GenerationError` | `codeact.py:1256` | 已驗證（`apierror`） |
 | B15 | 一次回覆多個工具呼叫，前面失敗 | 後面的補上 `Not executed` 結果 | `codeact.py:1660` | 讀碼推論 |
 | B16 | cell 內呼叫 `return_result()` | 立刻停止執行並完成 | `codeact.py:485` | 讀碼推論 |
 | B17 | cell 內寫明確的 `return` | 型別符合就自動完成 | `codeact.py:2209` | 讀碼推論 |
@@ -69,6 +69,21 @@
 | B21 | AST 檢查不通過 | 當成 cell 錯誤回饋，不丟例外 | `codeact.py:3519` | 讀碼推論 |
 | B22 | 空回應 | `error_count+1`，提醒用工具 | `codeact.py:1468` | 讀碼推論 |
 | B23 | 預設設定下沒有終止條件 | 失敗 cell 不會耗盡任何預算 | `strategy_config.py:65` | 部分驗證（`nonstop` 證實 `error_count` 不增加；「不會停」本身無法用有限次執行證明） |
+
+### 驗證過程中的觀察
+
+以下都來自 `results/baseline/` 的執行紀錄，設定是預設值（`max_retries=3`、`max_consecutive_text_only=3`）。
+
+| 分支 | 觀察 |
+|---|---|
+| B10 | 第 3 次純文字就結束。純文字不會增加 `error_count`，只增加 `text_only` |
+| B11 | 第 3 個 harness 錯誤後迴圈條件不成立而結束。最後會多送一個 `AfterTurn`，它的 `exception_type` 是 `GenerationError`，實際丟出的是子類別 `RetryLimitExceeded` |
+| B12 | 第 3 個無效的結果丟出例外（允許 2 次重試）。`error_count` 全程是 0，證實這是獨立的預算 |
+| B13 | 第 3 次截斷結束。這時兩個上限同時到達：`length_recoveries` 已經是 2，`error_count` 也到 3/3。用預設值無法分辨是哪一個先生效 |
+| B14 | 連續 3 次 HTTP 500 後結束。`iteration` 全程是 0，API 錯誤不算回合，只受 `api_errors` 限制。錯誤訊息寫「after 3 retries」，實際是 3 次嘗試 |
+| B12、B8 | `ResultValidationLimitExceeded` 和 `LoopDetectedError` 結束時，最後一個 `AfterTurn` 的 `is_final` 是 `False`。依賴 `is_final` 判斷生成是否結束的監聽程式會漏掉這兩種情況 |
+
+B14 的情境關掉了端點層的重試（`RetryConfig(max_retries=0)`），讓每次失敗都直接到達迴圈。NOOA 預設的 `RetryConfig` 會在每個回合內先重試 3 次並退避，這部分是讀碼得知，沒有執行。
 
 ## 6. 真實模型的量測項目
 
