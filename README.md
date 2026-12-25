@@ -1,1 +1,103 @@
 # nooa-codeact-verify
+
+驗證 [NVIDIA-labs OO Agents (NOOA)](https://github.com/NVIDIA-NeMo/labs-OO-Agents) 的 `CodeActStrategy` 執行迴圈：它在什麼情況下繼續、重試、停止，以及本機 LLM 在這個 harness 下實際表現如何。
+
+這個 repo 是一個 PoC，目的是回答一個問題：**NOOA 的 CodeAct 迴圈搭配本機模型，行為是否可預期、能不能安全地設定終止條件？**
+
+- 驗證計劃：[docs/verification-plan.md](docs/verification-plan.md)
+- PoC 計劃與工作拆解：[docs/poc-plan.md](docs/poc-plan.md)
+- 怎麼貢獻：[CONTRIBUTING.md](CONTRIBUTING.md)
+
+## 目前狀態
+
+| 項目 | 狀態 |
+|---|---|
+| 原始碼分析（commit `158b835`） | 完成 |
+| 腳本化假 LLM 的三個情境 | 完成，紀錄在 [results/baseline/](results/baseline/) |
+| 真實本機模型 | **尚未執行** |
+| 其餘分支（API 錯誤、cell 逾時、多重工具呼叫等） | 尚未驗證，見 PoC 計劃 |
+
+## 這個 repo 有什麼
+
+| 檔案 | 用途 |
+|---|---|
+| `verify_codeact.py` | 執行一次 CodeAct 生成方法，印出迴圈記錄的每個事件，以及計數器（`iteration`、`error_count`、純文字次數、結果驗證錯誤）每次變化的時間點 |
+| `fake_llm_server.py` | OpenAI 相容的腳本化伺服器。它不是模型，每個情境是一串固定的回覆，用來穩定地觸發迴圈的各個分支 |
+| `results/baseline/` | 三個腳本化情境的完整輸出 |
+| `docs/` | 驗證計劃與 PoC 計劃 |
+
+## 安裝
+
+需要 Python 3.11 以上。Windows 請用 WSL 2（NOOA 不支援原生 Windows）。
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+```
+
+`requirements.txt` 把 NOOA 固定在 commit `158b835`。腳本會 patch NOOA 的內部類別（`CodeActSession`、`EventManager`），換版本可能會壞。
+
+## 執行
+
+### 用真實的本機模型
+
+模型必須支援 tool calling。
+
+```bash
+# Ollama
+python verify_codeact.py --model ollama_chat/<ollama list 裡的模型名> --api-base http://localhost:11434
+
+# LM Studio / llama.cpp server / vLLM（OpenAI 相容）
+python verify_codeact.py --model openai/<模型 id> --api-base http://localhost:1234/v1 --api-key none
+```
+
+任務是用 `self.price()` 加總三個價格，正確結果是 `Report(total=60, count=3)`。執行上限是 20 回合。
+
+### 用腳本化假伺服器（不需要模型）
+
+```bash
+python fake_llm_server.py --port 8765 &
+python verify_codeact.py --scenario branches
+python verify_codeact.py --scenario nonstop
+python verify_codeact.py --scenario loopguard
+```
+
+同一個情境重跑前要重啟假伺服器，因為它按情境計數回覆。
+
+## 已驗證的結果
+
+以下三項都來自腳本化假伺服器（真正的 HTTP 請求經過 LiteLLM），不是真實模型。完整輸出在 [results/baseline/](results/baseline/)。
+
+| 情境 | 結果 | 說明 |
+|---|---|---|
+| `branches` | 7 回合後回傳 `Report(total=60, count=3)` | 每種分支各觸發一次，見下表 |
+| `nonstop` | 8 個 cell 全部報錯，`error_count` 始終是 0/3，靠 `max_iterations=8` 才停 | cell 內的例外不計入 `max_retries` |
+| `loopguard` | 相同的報錯 cell 第 3 次被擋下不執行，第 4 次丟 `LoopDetectedError` | 指紋會忽略註解；先擋下、再停止 |
+
+`branches` 情境逐回合的計數變化：
+
+| 回合 | 模型的回覆 | 迴圈的反應 |
+|---|---|---|
+| 1 | cell 丟 `ZeroDivisionError` | 當成 cell 輸出回饋給模型，`error_count` 維持 0 |
+| 2 | 工具呼叫被輸出上限截斷 | 不執行，`error_count` 變 1，提示分小步重寫 |
+| 3 | 只有純文字 | `text_only` 變 1，要求改用工具呼叫 |
+| 4 | 呼叫不存在的工具 | `error_count` 變 2，回覆可用的工具清單 |
+| 5 | 成功執行的 cell | `error_count` 歸零 |
+| 6 | `return_result` 型別錯誤 | `result_errors` 變 1（獨立預算），`error_count` 不變 |
+| 7 | `return_result({"result": "answer"})` | 字串被解析成 session 裡的變數 `answer`，驗證通過 |
+
+### 重要發現：預設設定下迴圈可能不會停
+
+`CodeActConfig` 的預設值是 `max_iterations=None`、`loop_guard=None`，而且 cell 內的例外不計入 `max_retries`。所以模型如果一直寫出會報錯的程式碼、又不呼叫 `return_result`，迴圈本身沒有終止條件。`nonstop` 情境證實了前半段（8 個失敗 cell 後 `error_count` 仍是 0）。使用時請明確設定 `max_iterations`，並考慮開啟 `loop_guard`。
+
+## 安全提醒
+
+CodeAct 會在同一個行程內執行模型產生的 Python 程式碼。NOOA 的 AST 檢查只是防呆，不是安全邊界。用真實模型執行時，請放在容器或 VM 裡。
+
+## 貢獻
+
+最需要的貢獻是**本機模型的執行結果**：用你手邊的模型跑一次 `verify_codeact.py`，用「本機模型結果回報」issue 範本貼上輸出。其他貢獻方式（新增情境、新增任務、修正文件）見 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 與 NOOA 的關係
+
+這個 repo 不是 NVIDIA 的專案，也沒有包含 NOOA 的原始碼，只把它當成相依套件安裝。NOOA 以 Apache-2.0 授權釋出。

@@ -1,0 +1,58 @@
+name: 本機模型結果回報
+description: 回報用本機模型執行 verify_codeact.py 的結果
+title: "[模型回報] <模型名稱>"
+labels: ["model-report"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: 模型
+      description: 模型名稱、參數量、量化方式
+      placeholder: "例如 qwen2.5-coder 14B Q4_K_M"
+    validations:
+      required: true
+  - type: input
+    id: backend
+    attributes:
+      label: 推論後端與版本
+      placeholder: "例如 Ollama 0.9.x、LM Studio、llama.cpp、vLLM"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: 硬體
+      placeholder: "例如 RTX 4090 24GB，或 M3 Max 64GB"
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: 執行的指令
+      placeholder: "python verify_codeact.py --model ... --api-base ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: 結果
+      options:
+        - 回傳正確答案
+        - 回傳錯誤答案
+        - 丟出例外
+        - 腳本無法執行
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: 完整輸出
+      description: 請貼完整輸出，不要只貼 summary。貼之前請確認沒有金鑰、內部主機名稱或私人路徑。
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: 補充觀察
+      description: 例如跑了幾次、每次結果是否一致
