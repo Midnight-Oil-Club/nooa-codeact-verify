@@ -8,6 +8,8 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 
 詳細的驗證方法和涵蓋表見 [verification-plan.md](verification-plan.md)。
 
+進度在 [Epic #11](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/11) 追蹤。
+
 ## 階段
 
 每個階段都有明確的完成條件。前一階段沒完成，不影響後面階段開工，除非「相依」欄有寫。
@@ -22,6 +24,8 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 
 ### 階段 1：本機模型冒煙測試
 
+Issue：[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)
+
 | 項目 | 內容 |
 |---|---|
 | 目的 | 確認腳本接上真實本機模型能跑，並拿到第一批觀察 |
@@ -30,6 +34,8 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 | 相依 | 無 |
 
 ### 階段 2：補齊腳本化情境
+
+Issue：[#2](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/2)、[#3](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/3)、[#4](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/4)
 
 | 項目 | 內容 |
 |---|---|
@@ -40,6 +46,8 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 
 ### 階段 3：終止保證
 
+Issue：[#5](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/5)
+
 | 項目 | 內容 |
 |---|---|
 | 目的 | 回答 Q2：哪些設定能保證迴圈一定停 |
@@ -48,6 +56,8 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 | 相依 | 階段 2 |
 
 ### 階段 4：任務集與量測
+
+Issue：[#6](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/6)、[#7](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/7)
 
 | 項目 | 內容 |
 |---|---|
@@ -58,6 +68,8 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 
 ### 階段 5：隔離
 
+Issue：[#8](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/8)
+
 | 項目 | 內容 |
 |---|---|
 | 目的 | 回答 Q5 |
@@ -66,6 +78,8 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 | 相依 | 階段 1 |
 
 ### 階段 6：結論報告
+
+Issue：[#9](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/9)
 
 | 項目 | 內容 |
 |---|---|
@@ -94,6 +108,6 @@ PoC 結束時要交出一份有執行紀錄支持的結論，和一個「採用 
 
 | 事項 | 說明 |
 |---|---|
-| 授權條款 | 這個 repo 還沒有 LICENSE 檔。對外開放前需要決定 |
+| 授權條款 | 這個 repo 還沒有 LICENSE 檔，需要決定（[#10](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/10)） |
 | 要測哪些本機模型 | 取決於參與者手邊的硬體。階段 1 的結果出來後再定 |
 | 是否向 NOOA 上游回報「預設不終止」 | 等階段 3 有完整紀錄後再決定 |

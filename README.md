@@ -7,6 +7,7 @@
 - 驗證計劃：[docs/verification-plan.md](docs/verification-plan.md)
 - PoC 計劃與工作拆解：[docs/poc-plan.md](docs/poc-plan.md)
 - 怎麼貢獻：[CONTRIBUTING.md](CONTRIBUTING.md)
+- 進度追蹤：[Epic #11](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/11)
 
 ## 目前狀態
 
@@ -14,8 +15,8 @@
 |---|---|
 | 原始碼分析（commit `158b835`） | 完成 |
 | 腳本化假 LLM 的三個情境 | 完成，紀錄在 [results/baseline/](results/baseline/) |
-| 真實本機模型 | **尚未執行** |
-| 其餘分支（API 錯誤、cell 逾時、多重工具呼叫等） | 尚未驗證，見 PoC 計劃 |
+| 真實本機模型 | **尚未執行**（[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)） |
+| 其餘分支（API 錯誤、cell 逾時、多重工具呼叫等） | 尚未驗證（[#2](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/2)、[#3](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/3)、[#4](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/4)） |
 
 ## 這個 repo 有什麼
 
@@ -96,7 +97,7 @@ CodeAct 會在同一個行程內執行模型產生的 Python 程式碼。NOOA �
 
 ## 貢獻
 
-最需要的貢獻是**本機模型的執行結果**：用你手邊的模型跑一次 `verify_codeact.py`，用「本機模型結果回報」issue 範本貼上輸出。其他貢獻方式（新增情境、新增任務、修正文件）見 [CONTRIBUTING.md](CONTRIBUTING.md)。
+最需要的貢獻是**本機模型的執行結果**：用你手邊的模型跑一次 `verify_codeact.py`，用[「本機模型結果回報」issue 範本](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/new?template=model-report.yml)貼上輸出。想認領工作項目，可以從 [Epic #11](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/11) 的清單挑一個。其他貢獻方式（新增情境、新增任務、修正文件）見 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 與 NOOA 的關係
 
