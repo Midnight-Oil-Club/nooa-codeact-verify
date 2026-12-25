@@ -1,8 +1,9 @@
 """Watch NOOA's CodeAct loop turn by turn.
 
-Runs one generation method and prints every event the loop records, together
+Runs a generation method and prints every event the loop records, together
 with the session counters (iteration, error_count, text-only, result errors)
-at the moment each one changes.
+at the moment each one changes. With --json, each run also appends one record
+to a JSON Lines file (see summarize_results.py).
 
 Real local model (Ollama):
     python verify_codeact.py --model ollama_chat/qwen2.5-coder:14b \
@@ -11,6 +12,10 @@ Real local model (Ollama):
 Any OpenAI-compatible server (LM Studio, llama.cpp, vLLM):
     python verify_codeact.py --model openai/<model-id> \
         --api-base http://localhost:1234/v1 --api-key none
+
+Every task, five times each, one record per run:
+    python verify_codeact.py --model ... --task all --repeat 5 \
+        --wall-clock 600 --json results/models/<name>.jsonl
 
 Scripted scenarios (start fake_llm_server.py first):
     python verify_codeact.py --scenario branches
@@ -21,61 +26,116 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime
+import json
 import os
 import sys
 import threading
 import time
 import urllib.request
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any
 
-from pydantic import BaseModel
-
-from nooa import Agent, CodeActStrategy, hidden, strategy
 from nooa.config import CodeActConfig
+from nooa.config.strategy_config import LoopGuardConfig
+from nooa.runtime.event_manager import EventManager
+from nooa.runtime.harness_metrics import HarnessMetrics
+from nooa.strategies.codeact import CodeActSession
+from nooa.unifiedllm.http_config import HttpConfig
+from nooa.unifiedllm.registry import get_llm_client
+from nooa.unifiedllm.retry_config import RetryConfig
 
-with hidden:
-    from nooa.config.strategy_config import LoopGuardConfig
-    from nooa.runtime.event_manager import EventManager
-    from nooa.strategies.codeact import CodeActSession
-    from nooa.unifiedllm.registry import get_llm_client
-    from nooa.unifiedllm.http_config import HttpConfig
-    from nooa.unifiedllm.retry_config import RetryConfig
+from shop import (
+    PRICES,
+    STOCK,
+    Inventory,
+    Line,
+    Order,
+    Partial,
+    Price,
+    Report,
+    make_agent_class,
+)
 
-PRICES = {"apple": 10, "pear": 20, "plum": 30}
-
-
-class Report(BaseModel):
-    """Total price of the items and how many there were."""
-
-    total: int
-    count: int
+# ── tasks ───────────────────────────────────────────────────────────────────
 
 
-def make_agent_class(config: CodeActConfig) -> type[Agent]:
-    """The agent under test, with the scenario's CodeAct config on its method."""
+@dataclass(frozen=True)
+class Task:
+    """One generation method, the arguments to call it with, and the right answer."""
 
-    class ShopAgent(Agent):
-        """You are a careful shop assistant."""
+    method: str
+    kwargs: dict[str, Any]
+    expected: Any
+    kind: str
 
-        def price(self, item: str) -> int:
-            """Price of one item."""
-            return PRICES[item]
 
-        @strategy(CodeActStrategy(config=config))
-        async def summarize(self, items: list[str]) -> Report:
-            """Add up the prices of the items with self.price() and report the total and the count."""
-            ...
+def _tasks() -> dict[str, Task]:
+    items = ["apple", "pear", "plum"]
+    quantities = {"apple": 2, "plum": 3}
+    mixed = ["apple", "kiwi", "plum", "fig"]
+    lines = [
+        Line(item=item, quantity=n, subtotal=n * PRICES[item]) for item, n in quantities.items()
+    ]
+    return {
+        "lookup": Task(
+            "lookup", {"item": "pear"}, Price(item="pear", price=PRICES["pear"]), "one lookup"
+        ),
+        "summarize": Task(
+            "summarize",
+            {"items": items},
+            Report(total=sum(PRICES[i] for i in items), count=len(items)),
+            "several steps of arithmetic",
+        ),
+        "inventory": Task(
+            "inventory",
+            {"items": items},
+            Inventory(
+                value=sum(PRICES[i] * STOCK[i] for i in items),
+                out_of_stock=[i for i in items if STOCK[i] == 0],
+            ),
+            "two methods combined",
+        ),
+        "order": Task(
+            "order",
+            {"quantities": quantities},
+            Order(lines=lines, total=sum(line.subtotal for line in lines)),
+            "nested return type",
+        ),
+        "tolerant": Task(
+            "tolerant",
+            {"items": mixed},
+            Partial(
+                total=sum(PRICES[i] for i in mixed if i in PRICES),
+                skipped=[i for i in mixed if i not in PRICES],
+            ),
+            "an error to recover from",
+        ),
+    }
 
-    return ShopAgent
 
+TASKS = _tasks()
 
 # ── instrumentation ─────────────────────────────────────────────────────────
 
 _t0 = time.monotonic()
-_session: CodeActSession | None = None
-_stats = {"llm_turns": 0, "cells": 0, "counter_changes": 0}
-
-
 _last_event = time.monotonic()
+_session: CodeActSession | None = None
+_stats: Counter[str] = Counter()
+_branches: Counter[str] = Counter()
+_harness: Counter[str] = Counter()
+_in_turns = False  # False while the prefill cells run, before the first turn
+
+
+def _reset_run_state() -> None:
+    global _t0, _last_event, _session, _in_turns
+    _t0 = _last_event = time.monotonic()
+    _session = None
+    _in_turns = False
+    _stats.clear()
+    _branches.clear()
+    _harness.clear()
 
 
 def _log(kind: str, text: str) -> None:
@@ -112,6 +172,20 @@ def _clip(value: object, limit: int = 150) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def _counter_values() -> dict[str, int]:
+    s = _session
+    if s is None:
+        return {}
+    return {
+        "iteration": s.iteration,
+        "error_count": s.error_count,
+        "text_only": s.consecutive_text_only,
+        "result_errors": s.result_error_count,
+        "api_errors": s.consecutive_api_errors,
+        "length_recoveries": s.length_recoveries,
+    }
+
+
 def _counters() -> str:
     s = _session
     if s is None:
@@ -130,10 +204,59 @@ _QUIET = {
 }
 
 
+def _classify_cell(event: object) -> None:
+    """Count what happened to one of the model's cells (prefill cells are not counted)."""
+    if not _in_turns:
+        _stats["prefill_cells"] += 1
+        return
+    _stats["model_cells"] += 1
+    error = str(getattr(event, "error", "") or "")
+    stderr = str(getattr(event, "stderr", "") or "")
+    status = getattr(getattr(event, "execution_status", None), "name", "")
+    if "return_result validation error" in stderr:
+        _branches["result_invalid"] += 1
+    elif error.startswith("TimeoutError: Code execution timed out"):
+        _branches["cell_timeout"] += 1
+    elif "Code validation failed" in error or error.startswith("RestrictedCodeError"):
+        _branches["cell_rejected"] += 1
+    elif status == "ERROR":
+        _branches["cell_exception"] += 1
+    elif status == "CANCELLED":
+        _branches["cell_cancelled"] += 1
+
+
+def _classify_text(name: str, event: object) -> None:
+    content = str(getattr(event, "content", "") or "")
+    if name == "TextOnlyReply":
+        _branches["text_only"] += 1
+    elif name == "LoopGuardTriggered":
+        _branches[f"loop_guard_{getattr(event, 'action', 'unknown')}"] += 1
+    elif name == "DebugTrace" and content.startswith("Truncated response"):
+        _branches["truncated"] += 1
+    elif name == "DebugTrace" and content.startswith("Empty response"):
+        _branches["empty_response"] += 1
+    elif name == "Error" and content.startswith("LLM API error"):
+        _branches["api_error"] += 1
+    elif name == "Error" and content.startswith("Invalid arguments for tool"):
+        _branches["invalid_arguments"] += 1
+
+
+def _classify_tool_result(content: object) -> None:
+    text = str(content or "")
+    if text.startswith("Unknown tool"):
+        _branches["unknown_tool"] += 1
+    elif text.startswith("Invalid result") or text.startswith("return_result validation failed"):
+        _branches["result_invalid"] += 1
+    elif text.startswith("Not executed") and "loop guard" not in text:
+        _branches["tool_call_not_executed"] += 1
+
+
 def _describe(event: object) -> str | None:
+    global _in_turns
     name = type(event).__name__
     get = lambda field, default="": getattr(event, field, default)  # noqa: E731
     if name == "BeforeTurn":
+        _in_turns = True
         _stats["llm_turns"] += 1
         return f"turn {get('turn_number')} begins   [{_counters()}]"
     if name == "AfterTurn":
@@ -143,10 +266,13 @@ def _describe(event: object) -> str | None:
         )
     if name == "ToolCallEvent":
         result = get("result", None)
+        if result is not None:
+            _classify_tool_result(result.content)
         suffix = f" -> {result.result_status.name}: {_clip(result.content, 80)}" if result else ""
         return f"{get('name')}({_clip(get('arguments'), 110)}){suffix}"
     if name == "PythonOutput":
         _stats["cells"] += 1
+        _classify_cell(event)
         parts = [f"Out[{get('execution_count')}] status={get('execution_status').name}"]
         for field in ("stdout", "stderr", "error"):
             if get(field):
@@ -155,8 +281,10 @@ def _describe(event: object) -> str | None:
             parts.append(f"value={_clip(get('value'), 60)!r}")
         return " ".join(parts)
     if name in ("Error", "Feedback", "DebugTrace", "LoopGuardTriggered"):
+        _classify_text(name, event)
         return _clip(get("content"))
     if name == "TextOnlyReply":
+        _classify_text(name, event)
         return f"handler={get('handler')} action={get('action')} text={_clip(get('content'), 80)!r}"
     if name == "Task":
         return _clip(get("prompt"), 100)
@@ -167,7 +295,14 @@ def _describe(event: object) -> str | None:
     return _clip(event, 120)
 
 
+_installed = False
+
+
 def install_instrumentation() -> None:
+    global _installed
+    if _installed:
+        return
+    _installed = True
     original_add, original_update = EventManager.add, EventManager.update
 
     def add(self: EventManager, event: object, **kwargs: object) -> str:
@@ -179,6 +314,7 @@ def install_instrumentation() -> None:
     def update(self: EventManager, key: str, **fields: object) -> bool:
         result = fields.get("result")
         if result is not None:
+            _classify_tool_result(result.content)
             _log("  update", f"tool result -> {result.result_status.name}: {_clip(result.content, 90)}")
         return original_update(self, key, **fields)
 
@@ -209,12 +345,32 @@ def install_instrumentation() -> None:
 
         setattr(CodeActSession, method, wrapper)
 
+    # NOOA's own per-generation counters (repairs it applied to the model's
+    # output, among others). They are only written to a trace span, so take a
+    # copy when the generation flushes them.
+    original_flush = HarnessMetrics.flush_to_span
 
-# ── run ─────────────────────────────────────────────────────────────────────
+    def flush_to_span(self: HarnessMetrics) -> None:
+        try:
+            for key, value in self.to_span_attributes().items():
+                if isinstance(value, bool) or not isinstance(value, int | float):
+                    continue
+                if "time" in key or "tracing" in key:
+                    continue  # durations, not counts
+                _harness[key.removeprefix("harness.")] += value
+        except Exception:  # never let bookkeeping break the run
+            pass
+        original_flush(self)
+
+    HarnessMetrics.flush_to_span = flush_to_span  # type: ignore[method-assign]
+
+
+# ── configuration ───────────────────────────────────────────────────────────
 
 SCENARIO_CONFIGS = {
+    # A real model gets the three loop-level limits of docs/termination.md.
+    "real": CodeActConfig(max_iterations=20, cell_timeout=60.0, loop_guard=LoopGuardConfig()),
     # Defaults, except for a cap so a model that never returns still ends.
-    "real": CodeActConfig(max_iterations=20),
     "branches": CodeActConfig(max_iterations=20),
     # max_retries stays 3: eight failing cells in a row must not trip it.
     "nonstop": CodeActConfig(max_iterations=8),
@@ -246,6 +402,10 @@ SCENARIO_CONFIGS = {
 # Scenarios that exist only to be run with --profile recommended.
 for _name in ("busywork", "alternating", "emptyforever", "slowcell", "slowserver"):
     SCENARIO_CONFIGS[_name] = CodeActConfig(max_iterations=20)
+# Scenarios for checking the tasks and the records: a correct solution of the
+# chosen task, and a well-typed but wrong answer.
+for _name in ("solve", "wronganswer"):
+    SCENARIO_CONFIGS[_name] = CodeActConfig(max_iterations=20)
 SCENARIOS = [name for name in SCENARIO_CONFIGS if name != "real"]
 
 # The settings docs/termination.md recommends, with small numbers so that the
@@ -264,6 +424,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--api-key", default=None)
     parser.add_argument("--scenario", choices=SCENARIOS,
                         help="Use the scripted fake server instead of a real model")
+    parser.add_argument("--task", choices=[*TASKS, "all"], default="summarize",
+                        help="Which task to run (default: summarize)")
+    parser.add_argument("--repeat", type=int, default=1, metavar="N",
+                        help="Run each task this many times")
+    parser.add_argument("--json", metavar="PATH",
+                        help="Append one JSON record per run to this file")
     parser.add_argument("--fake-port", type=int, default=8765)
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--watchdog", type=float, default=300.0, metavar="SECONDS",
@@ -271,7 +437,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--profile", choices=["scenario", "recommended"], default="scenario",
                         help="CodeActConfig to use: the scenario's own, or the recommended one")
     parser.add_argument("--wall-clock", type=float, default=0.0, metavar="SECONDS",
-                        help="Run in a child process and kill it after this long (0 disables)")
+                        help="Run each run in a child process and kill it after this long (0 disables)")
     parser.add_argument("--llm-request-timeout", type=float, default=None, metavar="SECONDS",
                         help="Ceiling for one request to the model server (NOOA default: 600)")
     parser.add_argument("--llm-read-timeout", type=float, default=None, metavar="SECONDS",
@@ -279,8 +445,32 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-async def run(args: argparse.Namespace) -> int:
+def _check(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    if bool(args.scenario) == bool(args.model):
+        parser.error("give exactly one of --model (real local model) or --scenario (fake server)")
+    if args.repeat < 1:
+        parser.error("--repeat must be at least 1")
+    if args.scenario and args.scenario != "solve" and args.task != "summarize":
+        parser.error(f"scenario {args.scenario!r} is written for the summarize task; "
+                     f"use --scenario solve to run another task with the fake server")
+
+
+def _fake_model(args: argparse.Namespace, task: str) -> str:
+    return f"fake-solve-{task}" if args.scenario == "solve" else f"fake-{args.scenario}"
+
+
+# ── one run ─────────────────────────────────────────────────────────────────
+
+
+async def run_once(
+    args: argparse.Namespace, task_name: str, repeat: int, position: int, total: int
+) -> dict:
+    """Run one task once; print its events and return its record.
+
+    ``repeat`` counts the runs of this task from 1; ``position`` counts all runs from 1.
+    """
     parser = build_parser()
+    task = TASKS[task_name]
     client_options: dict[str, object] = {"max_tokens": args.max_tokens}
     timeouts = {
         "request_timeout": args.llm_request_timeout,
@@ -292,13 +482,14 @@ async def run(args: argparse.Namespace) -> int:
 
     if args.scenario:
         mode = args.scenario
+        model = _fake_model(args, task_name)
         fake = f"http://127.0.0.1:{args.fake_port}"
         try:  # start the scenario's replies from the first one
-            urllib.request.urlopen(f"{fake}/reset/fake-{mode}", timeout=5).close()
+            urllib.request.urlopen(f"{fake}/reset/{model}", timeout=5).close()
         except OSError as exc:
             parser.error(f"fake server not reachable at {fake} ({exc}); start fake_llm_server.py")
         llm = get_llm_client(
-            f"openai/fake-{mode}",
+            f"openai/{model}",
             api_base=f"{fake}/v1",
             api_key="none",
             **client_options,
@@ -306,16 +497,15 @@ async def run(args: argparse.Namespace) -> int:
             # so the loop's own budget is what is being observed.
             retry_config=RetryConfig(max_retries=0, rate_limit_extra_retries=0),
         )
-    elif args.model:
+    else:
         mode = "real"
+        model = args.model
         overrides = dict(client_options)
         if args.api_base:
             overrides["api_base"] = args.api_base
         if args.api_key:
             overrides["api_key"] = args.api_key
         llm = get_llm_client(args.model, **overrides)
-    else:
-        parser.error("give --model (real local model) or --scenario (fake server)")
 
     # LiteLLM prints a coloured help banner on every failed request.
     import litellm
@@ -323,59 +513,120 @@ async def run(args: argparse.Namespace) -> int:
     litellm.suppress_debug_info = True
 
     install_instrumentation()
-    if args.watchdog > 0:
-        start_watchdog(args.watchdog)
+    _reset_run_state()
     config = RECOMMENDED if args.profile == "recommended" else SCENARIO_CONFIGS[mode]
     agent = make_agent_class(config)(llm=llm)
-    items = ["apple", "pear", "plum"]
-    expected = Report(total=sum(PRICES[i] for i in items), count=len(items))
+    if total > 1:
+        print(f"\n══ run {position}/{total}  task={task_name} ══")
     profile = "  profile=recommended" if args.profile == "recommended" else ""
-    print(f"mode={mode}  model={args.model or 'fake-' + mode}{profile}")
-    print(f"expected result: {expected!r}\n")
+    shown_model = args.model or f"fake-{mode}"
+    print(f"mode={mode}  model={shown_model}{profile}")
+    print(f"expected result: {task.expected!r}\n")
 
-    outcome = "?"
+    started_at = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
+    started = time.monotonic()
+    completed, correct, ended_by, detail = False, None, "?", ""
     try:
-        result = await agent.summarize(items)
-        outcome = f"returned {result!r}  ({'correct' if result == expected else 'WRONG VALUE'})"
+        result = await getattr(agent, task.method)(**task.kwargs)
+        completed, correct, ended_by = True, result == task.expected, "return"
+        detail = _clip(repr(result), 220)
+        outcome = f"returned {result!r}  ({'correct' if correct else 'WRONG VALUE'})"
     except Exception as exc:  # the loop's own terminal errors are the thing under test
-        outcome = f"raised {type(exc).__name__}: {_clip(exc, 220)}"
+        ended_by, detail = type(exc).__name__, _clip(exc, 220)
+        outcome = f"raised {ended_by}: {detail}"
     finally:
         await llm.aclose()
+    seconds = round(time.monotonic() - started, 2)
 
     print("\n── summary ──")
     print(f"outcome:        {outcome}")
     print(f"LLM turns:      {_stats['llm_turns']}")
     print(f"cells executed: {_stats['cells']} (includes prefill cells)")
     print(f"final counters: {_counters()}")
-    return 0
+    return {
+        "schema": 1,
+        "started_at": started_at,
+        "model": model,
+        "scenario": args.scenario,
+        "task": task_name,
+        "profile": args.profile,
+        "run": repeat,
+        "completed": completed,
+        "correct": correct,
+        "ended_by": ended_by,
+        "detail": detail,
+        "llm_turns": _stats["llm_turns"],
+        "model_cells": _stats["model_cells"],
+        "prefill_cells": _stats["prefill_cells"],
+        "seconds": seconds,
+        "counters": _counter_values(),
+        "branches": dict(sorted(_branches.items())),
+        "harness": dict(sorted(_harness.items())),
+    }
 
 
-def run_in_this_process(argv: list[str]) -> int:
+def run_in_child(argv: list[str], task_name: str, repeat: int, position: int, total: int) -> dict:
     """Entry point of the child process started for --wall-clock."""
-    return asyncio.run(run(build_parser().parse_args(argv)))
+    args = build_parser().parse_args(argv)
+    if args.watchdog > 0:
+        start_watchdog(args.watchdog)
+    return asyncio.run(run_once(args, task_name, repeat, position, total))
+
+
+def _killed_record(args: argparse.Namespace, task_name: str, repeat: int, text: str) -> dict:
+    return {
+        "schema": 1,
+        "started_at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "model": args.model or _fake_model(args, task_name),
+        "scenario": args.scenario,
+        "task": task_name,
+        "profile": args.profile,
+        "run": repeat,
+        "completed": False,
+        "correct": None,
+        "ended_by": "WallClockExceeded",
+        "detail": text,
+        "llm_turns": None,
+        "model_cells": None,
+        "prefill_cells": None,
+        "seconds": args.wall_clock,
+        "counters": {},
+        "branches": {},
+        "harness": {},
+    }
 
 
 def main() -> int:
-    args = build_parser().parse_args()
-    if args.wall_clock <= 0:
-        return asyncio.run(run(args))
+    parser = build_parser()
+    args = parser.parse_args()
+    _check(parser, args)
+    task_names = list(TASKS) if args.task == "all" else [args.task]
+    runs = [(name, i) for name in task_names for i in range(1, args.repeat + 1)]
+    total = len(runs)
+    if args.watchdog > 0 and args.wall_clock <= 0:
+        start_watchdog(args.watchdog)
 
-    from guard import WallClockExceeded, run_with_wall_clock
+    exit_code = 0
+    for position, (task_name, repeat) in enumerate(runs, 1):
+        if args.wall_clock > 0:
+            from guard import WallClockExceeded, run_with_wall_clock
 
-    # The child gets the same arguments without --wall-clock.
-    argv, skip = [], False
-    for arg in sys.argv[1:]:
-        if skip:
-            skip = False
-        elif arg == "--wall-clock":
-            skip = True
-        elif not arg.startswith("--wall-clock="):
-            argv.append(arg)
-    try:
-        return run_with_wall_clock(run_in_this_process, argv, limit=args.wall_clock)
-    except WallClockExceeded as exc:
-        print(f"\n── wall clock ──\n{exc}", flush=True)
-        return 4
+            try:
+                record = run_with_wall_clock(
+                    run_in_child, sys.argv[1:], task_name, repeat, position, total,
+                    limit=args.wall_clock,
+                )
+            except WallClockExceeded as exc:
+                print(f"\n── wall clock ──\n{exc}", flush=True)
+                record = _killed_record(args, task_name, repeat, str(exc))
+                exit_code = 4
+        else:
+            record = asyncio.run(run_once(args, task_name, repeat, position, total))
+        if args.json:
+            os.makedirs(os.path.dirname(os.path.abspath(args.json)), exist_ok=True)
+            with open(args.json, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return exit_code
 
 
 if __name__ == "__main__":

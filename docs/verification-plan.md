@@ -72,6 +72,7 @@
 | B24 | 不讓出控制權的 cell 超過 `cell_timeout` | 驗證前未預期 | `cell_deadline.py` | 已驗證（`celltimeout`）：**不會被中斷** |
 | B25 | `while True` 且沒有出口的 cell | 驗證前預期會被 AST 檢查（E303）擋下 | `code_validator.py:1495` | 已驗證（`infiniteloop`）：**沒有被擋下，行程卡死** |
 | B26 | 模型伺服器長時間不回應 | 預期 `read_timeout` 會切斷 | `http_config.py` | 已驗證（`slowserver`）：**`read_timeout` 沒有切斷，`request_timeout` 有** |
+| B27 | 阻塞呼叫（`time.sleep`）的檢查 | 預期一律擋下 | `code_validator.py:1320` | 已驗證（`astcheck`）：**和 `import` 寫在同一個 cell 時沒有被擋下** |
 
 ### 驗證過程中的觀察
 
@@ -86,7 +87,7 @@
 | B14 | 連續 3 次 HTTP 500 後結束。`iteration` 全程是 0，API 錯誤不算回合，只受 `api_errors` 限制。錯誤訊息寫「after 3 retries」，實際是 3 次嘗試 |
 | B12、B8 | `ResultValidationLimitExceeded` 和 `LoopDetectedError` 結束時，最後一個 `AfterTurn` 的 `is_final` 是 `False`。依賴 `is_final` 判斷生成是否結束的監聽程式會漏掉這兩種情況 |
 
-### 第二、三批的觀察（B15 到 B25）
+### 第二、三批的觀察（B15 到 B27）
 
 | 分支 | 觀察 |
 |---|---|
@@ -96,7 +97,8 @@
 | B18 | 設定 `repeat_threshold=3`：第 3 次執行後收到警告，第 4 次**照樣執行**，執行完才丟 `LoopDetectedError`。和失敗重複（B8）不同，成功重複的 cell 不會被擋下 |
 | B19 | `await asyncio.sleep(30)` 在 1.0 秒時被中斷，回報 `TimeoutError`。逾時是 cell 的輸出，不計入 `error_count` |
 | B20 | 圍欄被去掉，程式碼正常執行 |
-| B21 | 被擋下的有：重新綁定 `return_result`、`time.sleep()`、`eval()`、`import subprocess`、存取 `__subclasses__`、`raise SystemExit`。七個 cell 之後 `error_count` 仍是 0 |
+| B21 | 被擋下的有：重新綁定 `return_result`、`eval()`、`import subprocess`、存取 `__subclasses__`、`raise SystemExit`，以及 `time` 已經在 session 裡時的 `time.sleep()`。八個 cell 之後 `error_count` 仍是 0 |
+| B27 | `import time` 和 `time.sleep(1)` 寫在同一個 cell 時沒有被擋下，睡了 1 秒；下一個 cell 的 `time.sleep(1)` 才被擋下。檢查是拿名稱去 session 裡找模組，而檢查發生在 `import` 執行之前。先前的紀錄顯示同一個 cell 會被擋下，是因為當時 agent 所在的模組本來就匯入了 `time` |
 | B21 | **定義 class 沒有被擋下**（`class Helper: pass` 正常執行）。原始碼註解寫 REPL 規則包含「no classes」，但實際沒有這項檢查 |
 | B22 | 空回應且 `finish_reason=stop`：走純文字分支，`text_only+1`，`error_count` 不變。空回應且 `finish_reason=tool_calls`（但沒有工具呼叫）：才走空回應分支，`error_count+1`，而且 `iteration` 不增加 |
 
@@ -122,12 +124,16 @@ Q2 的完整答案（建議設定、每種行為的結束紀錄、B26 的細節�
 
 | 項目 | 來源 |
 |---|---|
-| 是否完成、答案是否正確 | `summary` 的 outcome |
-| LLM 回合數 | `BeforeTurn` 事件數 |
-| 執行的 cell 數 | `PythonOutput` 事件數 |
-| 觸發的分支 | 事件類型與計數器變化 |
-| 結束原因 | 回傳，或例外的類型 |
-| 耗時 | 腳本的時間戳 |
+| 是否完成、答案是否正確 | `completed`、`correct` |
+| LLM 回合數 | `llm_turns`（`BeforeTurn` 事件數） |
+| 執行的 cell 數 | `model_cells`（第一個回合開始後的 `PythonOutput` 事件數） |
+| 觸發的分支 | `branches`（從事件內容分類）和 `harness`（NOOA 自己的計數器） |
+| 結束原因 | `ended_by`：`return`，或例外的類型 |
+| 耗時 | `seconds` |
+
+「來源」欄是 `--json` 紀錄的欄位名稱。任務有五個（`lookup`、`summarize`、`inventory`、`order`、`tolerant`），各有唯一的正確答案，內容見 README。
+
+紀錄功能本身用腳本化情境檢查過：13 個情境的 JSON 紀錄和各自的 log 逐項比對（回合數、cell 數、計數器、結束方式、純文字次數、cell 錯誤數），全部一致。這只證明紀錄和 log 一致；`branches` 的分類規則是比對事件文字，遇到沒見過的訊息會漏算。
 
 每個模型另外記錄：模型名稱、量化方式、後端與版本、硬體。
 
@@ -135,7 +141,7 @@ Q2 的完整答案（建議設定、每種行為的結束紀錄、B26 的細節�
 
 | 問題 | 通過條件 |
 |---|---|
-| Q1 | 涵蓋表 B1 到 B26 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
+| Q1 | 涵蓋表 B1 到 B27 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
 | Q2 | 提出一組建議設定，並用腳本化情境證明：在該設定下，每一種「永不回傳」的模型行為都會在有限回合內結束 |
 | Q3 | 至少 3 個不同的本機模型、每個任務至少 5 次，有完成率和回合數 |
 | Q4 | 有各修復分支的觸發次數統計 |

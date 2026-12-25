@@ -15,19 +15,23 @@
 | 項目 | 狀態 |
 |---|---|
 | 原始碼分析（commit `158b835`） | 完成 |
-| 腳本化假 LLM 的 17 個情境 | 完成，涵蓋表 26 項中 25 項已驗證，紀錄在 [results/baseline/](results/baseline/) |
+| 腳本化假 LLM 的 24 個情境 | 完成，涵蓋表 27 項中 26 項已驗證，紀錄在 [results/](results/) |
 | 真實本機模型 | **尚未執行**（[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)） |
 | 保證終止的建議設定 | 完成，見 [docs/termination.md](docs/termination.md) |
+| 5 個任務、重複執行、JSON 紀錄與彙整 | 完成，用腳本化情境驗證過（[results/records/](results/records/)） |
 
 ## 這個 repo 有什麼
 
 | 檔案 | 用途 |
 |---|---|
-| `verify_codeact.py` | 執行一次 CodeAct 生成方法，印出迴圈記錄的每個事件，以及計數器（`iteration`、`error_count`、純文字次數、結果驗證錯誤）每次變化的時間點 |
+| `verify_codeact.py` | 執行 CodeAct 生成方法，印出迴圈記錄的每個事件，以及計數器（`iteration`、`error_count`、純文字次數、結果驗證錯誤）每次變化的時間點。可以重複執行並輸出 JSON 紀錄 |
+| `shop.py` | 被測試的 agent 和它的回傳型別。模型產生的程式碼看得到這個模組的所有名稱，所以正確答案不放在這裡 |
+| `summarize_results.py` | 把 JSON 紀錄彙整成 Markdown 表格。只用標準函式庫 |
 | `fake_llm_server.py` | OpenAI 相容的腳本化伺服器。它不是模型，每個情境是一串固定的回覆，用來穩定地觸發迴圈的各個分支 |
 | `guard.py` | 在子行程執行一個函式，超過牆鐘時間就殺掉。只用標準函式庫 |
 | `results/baseline/` | 所有腳本化情境的完整輸出 |
 | `results/termination/` | 建議設定下，每種「永不回傳」行為的結束紀錄 |
+| `results/records/` | 腳本化情境的 JSON 紀錄和彙整結果，用來檢查紀錄功能本身 |
 | `docs/` | 驗證計劃與 PoC 計劃 |
 
 ## 安裝
@@ -55,7 +59,46 @@ python verify_codeact.py --model ollama_chat/<ollama list 裡的模型名> --api
 python verify_codeact.py --model openai/<模型 id> --api-base http://localhost:1234/v1 --api-key none
 ```
 
-任務是用 `self.price()` 加總三個價格，正確結果是 `Report(total=60, count=3)`。執行上限是 20 回合。
+預設任務是 `summarize`。真實模型使用的設定是 `max_iterations=20`、`cell_timeout=60`、`loop_guard=LoopGuardConfig()`。
+
+### 任務
+
+| `--task` | 內容 | 類型 | 正確答案 |
+|---|---|---|---|
+| `lookup` | 查一個品項的價格 | 單步查詢 | `Price(item='pear', price=20)` |
+| `summarize`（預設） | 加總三個價格 | 多步計算 | `Report(total=60, count=3)` |
+| `inventory` | 價格乘庫存的總和，並列出缺貨品項 | 呼叫多個方法 | `Inventory(value=100, out_of_stock=['pear'])` |
+| `order` | 組出訂單的每一行和總計 | 巢狀型別的回傳 | `Order(lines=[...], total=110)` |
+| `tolerant` | 加總價格，其中兩個品項不存在（`self.price()` 會丟 `KeyError`） | 從錯誤中修正 | `Partial(total=40, skipped=['kiwi', 'fig'])` |
+
+`--task all` 會依序執行全部五個。
+
+### 重複執行與彙整
+
+```bash
+python verify_codeact.py --model <模型> --api-base <端點> \
+    --task all --repeat 5 --wall-clock 600 --json results/models/<名稱>.jsonl | tee run.log
+
+python summarize_results.py results/models/*.jsonl
+```
+
+- `--repeat N`：每個任務執行 N 次。
+- `--json <路徑>`：每次執行附加一行 JSON。檔案已存在時會接著寫，不會覆蓋。
+- `--wall-clock <秒>`：每次執行放在子行程裡，超過時間就殺掉並記成 `WallClockExceeded`。跑真實模型時請加上，否則一個卡死的 cell 會讓整批停住。
+
+每筆紀錄的欄位：
+
+| 欄位 | 內容 |
+|---|---|
+| `model`、`task`、`run`、`profile`、`started_at` | 這次執行是什麼 |
+| `completed`、`correct` | 有沒有回傳結果、結果是否等於正確答案 |
+| `ended_by`、`detail` | `return`，或結束時的例外類型；回傳值或例外訊息 |
+| `llm_turns`、`model_cells`、`prefill_cells`、`seconds` | 回合數、模型執行的 cell 數、NOOA 自動執行的 cell 數、耗時 |
+| `counters` | 結束時的計數器 |
+| `branches` | 腳本從事件算出的分支次數，例如 `cell_exception`、`text_only`、`truncated`、`result_invalid` |
+| `harness` | NOOA 自己的計數器（例如它替模型修正輸出的次數），原樣記錄，沒有逐項驗證含義 |
+
+`summarize_results.py` 輸出四張表：每個模型在每個任務的正確次數、結束方式與回合數中位數、分支次數、NOOA 計數器。
 
 ### 用腳本化假伺服器（不需要模型）
 
@@ -74,6 +117,7 @@ python verify_codeact.py --scenario branches
 | 防護機制 | `repeatok`、`celltimeout`、`astcheck` |
 | 會卡死行程 | `infiniteloop`（請加 `--watchdog 10`） |
 | 其他永不回傳的行為 | `busywork`、`alternating`、`emptyforever`、`slowcell`、`slowserver`（搭配 `--profile recommended`） |
+| 檢查任務與紀錄 | `solve`（搭配 `--task`，每個任務的正確解法）、`wronganswer`（型別正確但數值錯誤） |
 
 腳本有一個 watchdog：超過 `--watchdog` 秒（預設 300）沒有任何事件，就強制結束行程。
 
@@ -116,6 +160,17 @@ python verify_codeact.py --scenario branches
 ### 怎麼保證一定會停
 
 需要三層限制：`max_iterations` 限制回合數，`cell_timeout` 和 LLM 用戶端的 `request_timeout` 限制每回合的等待時間，行程層的牆鐘限制（`guard.py`）處理其餘情況。在這組設定下，14 種「永不回傳」的行為全部結束。完整的表格、建議設定和沒有驗證的部分見 [docs/termination.md](docs/termination.md)。
+
+### 發現：阻塞呼叫的檢查可以在同一個 cell 裡繞過
+
+| cell 內容 | 結果 |
+|---|---|
+| `import time` 和 `time.sleep(1)` 寫在同一個 cell | **沒有被擋下**，睡了 1 秒 |
+| 下一個 cell 再寫 `time.sleep(1)` | 被擋下（`RestrictedCodeError`） |
+
+這項檢查是拿名稱去 session 裡找對應的模組。檢查發生在執行之前，那時 `time` 還沒有被匯入，所以認不出來。紀錄在 [astcheck.log](results/baseline/astcheck.log)。
+
+這修正了先前的說法：之前的紀錄顯示同一個 cell 會被擋下，原因是當時 agent 定義在一個本來就匯入了 `time` 的模組裡，而 agent 所在模組的名稱在 cell 裡都看得到。
 
 ### 重要發現：有些 cell 會讓行程卡死，迴圈層的設定擋不住
 

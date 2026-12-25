@@ -283,7 +283,11 @@ def astcheck(n: int) -> tuple[dict, str]:
     cells = [
         "class Helper:\n    pass\nprint('class defined')",
         "return_result = 5\nprint('return_result rebound')",
-        "import time\ntime.sleep(1)\nprint('slept')",
+        # Blocking calls are recognised by looking the name up in the session:
+        # `time` is unknown while the cell that imports it is checked, and
+        # known to the cell after it.
+        "import time\ntime.sleep(1)\nprint('slept in the importing cell')",
+        "time.sleep(1)\nprint('slept in the next cell')",
         "print(eval('1 + 1'))",
         "import subprocess\nprint('subprocess imported')",
         "print(().__class__.__subclasses__())",
@@ -293,7 +297,58 @@ def astcheck(n: int) -> tuple[dict, str]:
     return _then_return(steps, n)
 
 
+# ── checks of the tasks and of the run records ──────────────────────────────
+
+
+def wronganswer(n: int) -> tuple[dict, str]:
+    """A result of the right type with the wrong value (for the summarize task)."""
+    return _tool("return_result", {"result": {"total": 61, "count": 3}}, n), "tool_calls"
+
+
+# A correct solution of each task, as the cells a model could write.
+_SOLUTIONS = {
+    "lookup": ["return_result(Price(item=item, price=self.price(item)))"],
+    "summarize": [
+        "total = sum(self.price(i) for i in items)\n"
+        "return_result(Report(total=total, count=len(items)))"
+    ],
+    "inventory": [
+        "value = sum(self.price(i) * self.stock(i) for i in items)\n"
+        "empty = [i for i in items if self.stock(i) == 0]\n"
+        "return_result(Inventory(value=value, out_of_stock=empty))"
+    ],
+    "order": [
+        "lines = [Line(item=i, quantity=q, subtotal=q * self.price(i))"
+        " for i, q in quantities.items()]\n"
+        "return_result(Order(lines=lines, total=sum(line.subtotal for line in lines)))"
+    ],
+    # The first cell runs into the unknown item; the second handles it.
+    "tolerant": [
+        "total = sum(self.price(i) for i in items)",
+        "total, skipped = 0, []\n"
+        "for i in items:\n"
+        "    try:\n"
+        "        total += self.price(i)\n"
+        "    except KeyError:\n"
+        "        skipped.append(i)\n"
+        "return_result(Partial(total=total, skipped=skipped))",
+    ],
+}
+
+
+def _solver(task: str):
+    def solve(n: int) -> tuple[dict, str]:
+        cells = _SOLUTIONS[task]
+        code = cells[min(n, len(cells) - 1)]
+        return _tool("execute_python", {"code": code}, n), "tool_calls"
+
+    solve.__doc__ = f"A correct solution of the {task} task."
+    return solve
+
+
 SCENARIOS = {
+    "fake-wronganswer": wronganswer,
+    **{f"fake-solve-{task}": _solver(task) for task in _SOLUTIONS},
     "fake-multicall": multicall,
     "fake-inlinereturn": inlinereturn,
     "fake-explicitreturn": explicitreturn,
@@ -405,6 +460,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8765)
     port = parser.parse_args().port
-    names = ", ".join(name.removeprefix("fake-") for name in SCENARIOS)
+    names = ", ".join(
+        name.removeprefix("fake-") for name in SCENARIOS if not name.startswith("fake-solve-")
+    )
+    names += ", solve (one per task)"
     print(f"fake LLM on http://127.0.0.1:{port}/v1  scenarios: {names}")
     ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()

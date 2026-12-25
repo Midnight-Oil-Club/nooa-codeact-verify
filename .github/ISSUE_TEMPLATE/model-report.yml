@@ -29,7 +29,7 @@ body:
     id: command
     attributes:
       label: 執行的指令
-      placeholder: "python verify_codeact.py --model ... --api-base ..."
+      placeholder: "python verify_codeact.py --model ... --api-base ... --task all --repeat 5 --wall-clock 600 --json run.jsonl"
     validations:
       required: true
   - type: dropdown
@@ -37,12 +37,17 @@ body:
     attributes:
       label: 結果
       options:
-        - 回傳正確答案
-        - 回傳錯誤答案
-        - 丟出例外
+        - 全部回傳正確答案
+        - 部分正確
+        - 全部不正確或丟出例外
         - 腳本無法執行
     validations:
       required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: 彙整結果
+      description: "`python summarize_results.py run.jsonl` 的輸出"
   - type: textarea
     id: log
     attributes:
