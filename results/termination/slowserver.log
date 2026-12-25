@@ -1,0 +1,28 @@
+mode=slowserver  model=fake-slowserver  profile=recommended
+expected result: Report(total=60, count=3)
+
+[  0.20s] session   max_iterations=12 max_retries=3 loop_guard=on
+[  0.20s] Task      ## Task: summarize Add up the prices of the items with self.price() and report the total and the co…
+[  0.20s] ToolCallE execute_python({'code': '# Inspecting inputs for summarize().\nprint(f"Task: summarize()")\nprint(f"\\nitems ({type(items)._…)
+[  0.20s]   update  tool result -> RUNNING: status: accepted
+[  0.21s]   update  tool result -> COMPLETE: status: accepted
+[  0.21s] PythonOut Out[1] status=COMPLETE stdout='Task: summarize() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Report(BaseModel): """Total pric…'
+[  0.21s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.23s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  3.24s]   counter record_api_error()  error_count=0/3 text_only=0 api_errors=1
+[  3.24s] Error     LLM API error (attempt 1/3): TimeoutError: <- CancelledError:
+[  3.24s] AfterTurn turn 1 ends: final=False success=False exception=TimeoutError
+[  3.24s] BeforeTur turn 2 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=1 length_recoveries=0]
+[  6.26s]   counter record_api_error()  error_count=0/3 text_only=0 api_errors=2
+[  6.26s] Error     LLM API error (attempt 2/3): TimeoutError: <- CancelledError:
+[  6.26s] AfterTurn turn 2 ends: final=False success=False exception=TimeoutError
+[  6.26s] BeforeTur turn 3 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=2 length_recoveries=0]
+[  9.27s]   counter record_api_error()  error_count=0/3 text_only=0 api_errors=3
+[  9.27s] Error     LLM API error (attempt 3/3): TimeoutError: <- CancelledError:
+[  9.27s] AfterTurn turn 3 ends: final=True success=False exception=TimeoutError
+
+── summary ──
+outcome:        raised GenerationError: LLM API error after 3 retries. Original error: TimeoutError:
+LLM turns:      3
+cells executed: 1 (includes prefill cells)
+final counters: iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=3 length_recoveries=0

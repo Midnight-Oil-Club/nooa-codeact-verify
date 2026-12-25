@@ -71,6 +71,7 @@
 | B23 | 預設設定下沒有終止條件 | 失敗 cell 不會耗盡任何預算 | `strategy_config.py:65` | 部分驗證（`nonstop` 證實 `error_count` 不增加；「不會停」本身無法用有限次執行證明） |
 | B24 | 不讓出控制權的 cell 超過 `cell_timeout` | 驗證前未預期 | `cell_deadline.py` | 已驗證（`celltimeout`）：**不會被中斷** |
 | B25 | `while True` 且沒有出口的 cell | 驗證前預期會被 AST 檢查（E303）擋下 | `code_validator.py:1495` | 已驗證（`infiniteloop`）：**沒有被擋下，行程卡死** |
+| B26 | 模型伺服器長時間不回應 | 預期 `read_timeout` 會切斷 | `http_config.py` | 已驗證（`slowserver`）：**`read_timeout` 沒有切斷，`request_timeout` 有** |
 
 ### 驗證過程中的觀察
 
@@ -113,6 +114,8 @@ NOOA 裡有偵測這種迴圈的檢查（`REPLPolicyValidator`，錯誤碼 E303�
 
 B14 的情境關掉了端點層的重試（`RetryConfig(max_retries=0)`），讓每次失敗都直接到達迴圈。NOOA 預設的 `RetryConfig` 會在每個回合內先重試 3 次並退避，這部分是讀碼得知，沒有執行。
 
+Q2 的完整答案（建議設定、每種行為的結束紀錄、B26 的細節）在 [termination.md](termination.md)。
+
 ## 6. 真實模型的量測項目
 
 每次執行記錄：
@@ -132,7 +135,7 @@ B14 的情境關掉了端點層的重試（`RetryConfig(max_retries=0)`），讓
 
 | 問題 | 通過條件 |
 |---|---|
-| Q1 | 涵蓋表 B1 到 B25 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
+| Q1 | 涵蓋表 B1 到 B26 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
 | Q2 | 提出一組建議設定，並用腳本化情境證明：在該設定下，每一種「永不回傳」的模型行為都會在有限回合內結束 |
 | Q3 | 至少 3 個不同的本機模型、每個任務至少 5 次，有完成率和回合數 |
 | Q4 | 有各修復分支的觸發次數統計 |

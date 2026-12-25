@@ -6,6 +6,7 @@
 
 - 驗證計劃：[docs/verification-plan.md](docs/verification-plan.md)
 - PoC 計劃與工作拆解：[docs/poc-plan.md](docs/poc-plan.md)
+- 保證終止的設定：[docs/termination.md](docs/termination.md)
 - 怎麼貢獻：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 進度追蹤：[Epic #11](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/11)
 
@@ -14,9 +15,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 原始碼分析（commit `158b835`） | 完成 |
-| 腳本化假 LLM 的 17 個情境 | 完成，涵蓋表 25 項中 24 項已驗證，紀錄在 [results/baseline/](results/baseline/) |
+| 腳本化假 LLM 的 17 個情境 | 完成，涵蓋表 26 項中 25 項已驗證，紀錄在 [results/baseline/](results/baseline/) |
 | 真實本機模型 | **尚未執行**（[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)） |
-| 保證終止的建議設定 | 尚未完成（[#5](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/5)） |
+| 保證終止的建議設定 | 完成，見 [docs/termination.md](docs/termination.md) |
 
 ## 這個 repo 有什麼
 
@@ -24,7 +25,9 @@
 |---|---|
 | `verify_codeact.py` | 執行一次 CodeAct 生成方法，印出迴圈記錄的每個事件，以及計數器（`iteration`、`error_count`、純文字次數、結果驗證錯誤）每次變化的時間點 |
 | `fake_llm_server.py` | OpenAI 相容的腳本化伺服器。它不是模型，每個情境是一串固定的回覆，用來穩定地觸發迴圈的各個分支 |
+| `guard.py` | 在子行程執行一個函式，超過牆鐘時間就殺掉。只用標準函式庫 |
 | `results/baseline/` | 所有腳本化情境的完整輸出 |
+| `results/termination/` | 建議設定下，每種「永不回傳」行為的結束紀錄 |
 | `docs/` | 驗證計劃與 PoC 計劃 |
 
 ## 安裝
@@ -70,6 +73,7 @@ python verify_codeact.py --scenario branches
 | 工具呼叫與完成路徑 | `multicall`、`inlinereturn`、`explicitreturn`、`fenced`、`empty` |
 | 防護機制 | `repeatok`、`celltimeout`、`astcheck` |
 | 會卡死行程 | `infiniteloop`（請加 `--watchdog 10`） |
+| 其他永不回傳的行為 | `busywork`、`alternating`、`emptyforever`、`slowcell`、`slowserver`（搭配 `--profile recommended`） |
 
 腳本有一個 watchdog：超過 `--watchdog` 秒（預設 300）沒有任何事件，就強制結束行程。
 
@@ -108,6 +112,10 @@ python verify_codeact.py --scenario branches
 | `apierror` | HTTP 500 | `GenerationError` | API 錯誤的連續計數（上限是 `max_retries`） |
 
 這五種預算互相獨立：`textonly`、`badresult`、`apierror` 結束時 `error_count` 都還是 0。逐項觀察見[驗證計劃](docs/verification-plan.md)第 5 節。
+
+### 怎麼保證一定會停
+
+需要三層限制：`max_iterations` 限制回合數，`cell_timeout` 和 LLM 用戶端的 `request_timeout` 限制每回合的等待時間，行程層的牆鐘限制（`guard.py`）處理其餘情況。在這組設定下，14 種「永不回傳」的行為全部結束。完整的表格、建議設定和沒有驗證的部分見 [docs/termination.md](docs/termination.md)。
 
 ### 重要發現：有些 cell 會讓行程卡死，迴圈層的設定擋不住
 

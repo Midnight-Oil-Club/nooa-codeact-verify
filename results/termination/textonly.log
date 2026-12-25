@@ -1,0 +1,34 @@
+mode=textonly  model=fake-textonly  profile=recommended
+expected result: Report(total=60, count=3)
+
+[  0.18s] session   max_iterations=12 max_retries=3 loop_guard=on
+[  0.18s] Task      ## Task: summarize Add up the prices of the items with self.price() and report the total and the co…
+[  0.18s] ToolCallE execute_python({'code': '# Inspecting inputs for summarize().\nprint(f"Task: summarize()")\nprint(f"\\nitems ({type(items)._…)
+[  0.18s]   update  tool result -> RUNNING: status: accepted
+[  0.19s]   update  tool result -> COMPLETE: status: accepted
+[  0.19s] PythonOut Out[1] status=COMPLETE stdout='Task: summarize() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Report(BaseModel): """Total pric…'
+[  0.19s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.21s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.34s] LLMRespon finish_reason=stop tool_calls=0
+[  0.34s] TextOnlyR handler=retry_text_only_response action=retry text='The total is 60 and there are 3 items. (reply 0)'
+[  0.34s] Error     Your last reply was plain text with no tool call. It was preserved, but a bare message cannot end the turn or run code. To finish `summarize`, call `…
+[  0.34s]   counter record_text_only()  error_count=0/3 text_only=1 api_errors=0
+[  0.34s] AfterTurn turn 1 ends: final=False success=False exception=None
+[  0.34s] BeforeTur turn 2 begins   [iteration=1 error_count=0/3 text_only=1 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.37s] LLMRespon finish_reason=stop tool_calls=0
+[  0.37s] TextOnlyR handler=retry_text_only_response action=retry text='The total is 60 and there are 3 items. (reply 1)'
+[  0.37s] Error     Your last reply was plain text with no tool call. It was preserved, but a bare message cannot end the turn or run code. To finish `summarize`, call `…
+[  0.37s]   counter record_text_only()  error_count=0/3 text_only=2 api_errors=0
+[  0.37s] AfterTurn turn 2 ends: final=False success=False exception=None
+[  0.37s] BeforeTur turn 3 begins   [iteration=2 error_count=0/3 text_only=2 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.38s] LLMRespon finish_reason=stop tool_calls=0
+[  0.38s] TextOnlyR handler=retry_text_only_response action=retry text='The total is 60 and there are 3 items. (reply 2)'
+[  0.38s] Error     Your last reply was plain text with no tool call. It was preserved, but a bare message cannot end the turn or run code. To finish `summarize`, call `…
+[  0.38s]   counter record_text_only()  error_count=0/3 text_only=3 api_errors=0
+[  0.38s] AfterTurn turn 3 ends: final=True success=False exception=TextOnlyLimitExceeded
+
+── summary ──
+outcome:        raised TextOnlyLimitExceeded: CodeAct aborted: LLM returned plain text without a tool call 3 times in a row (max_consecutive_text_only=3) for `summarize`. The agent likely thinks it is done — it must call `return_result(...)` to finish. Last text: '…
+LLM turns:      3
+cells executed: 1 (includes prefill cells)
+final counters: iteration=3 error_count=0/3 text_only=3 result_errors=0 api_errors=0 length_recoveries=0

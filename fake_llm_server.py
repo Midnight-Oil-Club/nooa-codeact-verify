@@ -241,6 +241,38 @@ def celltimeout(n: int) -> tuple[dict, str]:
     return _then_return(steps, n)
 
 
+# ── more ways of never returning (used with --profile recommended) ──────────
+
+
+def busywork(n: int) -> tuple[dict, str]:
+    """A different succeeding cell every turn, never returning."""
+    return _tool("execute_python", {"code": f"print('still working, step {n}')"}, n), "tool_calls"
+
+
+def alternating(n: int) -> tuple[dict, str]:
+    """A harness error, then a working cell, repeated: the cell resets the error count."""
+    if n % 2 == 0:
+        return _tool("lookup_price", {"item": f"item {n}"}, n), "tool_calls"
+    return _tool("execute_python", {"code": f"print('recovered, step {n}')"}, n), "tool_calls"
+
+
+def emptyforever(n: int) -> tuple[dict, str]:
+    """Says it made tool calls but sends none, every turn."""
+    return {"role": "assistant", "content": ""}, "tool_calls"
+
+
+def slowcell(n: int) -> tuple[dict, str]:
+    """A cell that waits at an await for about 30 seconds, a different one every turn."""
+    code = f"import asyncio\nawait asyncio.sleep({30 + n})"
+    return _tool("execute_python", {"code": code}, n), "tool_calls"
+
+
+def slowserver(n: int) -> tuple[dict, str]:
+    """The server takes 15 seconds to answer every request."""
+    time.sleep(15)
+    return _tool("return_result", _GOOD_RESULT, n), "tool_calls"
+
+
 def infiniteloop(n: int) -> tuple[dict, str]:
     """`while True` with no exit. Run it only with the script's watchdog on."""
     return _tool("execute_python", {"code": "while True:\n    pass"}, n), "tool_calls"
@@ -271,6 +303,11 @@ SCENARIOS = {
     "fake-celltimeout": celltimeout,
     "fake-astcheck": astcheck,
     "fake-infiniteloop": infiniteloop,
+    "fake-busywork": busywork,
+    "fake-alternating": alternating,
+    "fake-emptyforever": emptyforever,
+    "fake-slowcell": slowcell,
+    "fake-slowserver": slowserver,
     "fake-branches": branches,
     "fake-nonstop": nonstop,
     "fake-loopguard": loopguard,
@@ -300,6 +337,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self) -> None:  # noqa: N802
+        try:
+            self._reply()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the client gave up waiting
+
+    def _reply(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         model = str(body.get("model", "")).split("/")[-1]
         scenario = SCENARIOS.get(model)

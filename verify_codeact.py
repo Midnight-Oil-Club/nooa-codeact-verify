@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import sys
 import threading
 import time
 import urllib.request
@@ -36,6 +37,7 @@ with hidden:
     from nooa.runtime.event_manager import EventManager
     from nooa.strategies.codeact import CodeActSession
     from nooa.unifiedllm.registry import get_llm_client
+    from nooa.unifiedllm.http_config import HttpConfig
     from nooa.unifiedllm.retry_config import RetryConfig
 
 PRICES = {"apple": 10, "pear": 20, "plum": 30}
@@ -241,10 +243,21 @@ SCENARIO_CONFIGS = {
     # cell_timeout is set to show that it does not end this cell.
     "infiniteloop": CodeActConfig(max_iterations=20, cell_timeout=1.0),
 }
+# Scenarios that exist only to be run with --profile recommended.
+for _name in ("busywork", "alternating", "emptyforever", "slowcell", "slowserver"):
+    SCENARIO_CONFIGS[_name] = CodeActConfig(max_iterations=20)
 SCENARIOS = [name for name in SCENARIO_CONFIGS if name != "real"]
 
+# The settings docs/termination.md recommends, with small numbers so that the
+# runs are short. Used instead of the scenario's own config by --profile recommended.
+RECOMMENDED = CodeActConfig(
+    max_iterations=12,  # bounds the number of turns
+    cell_timeout=2.0,  # bounds a cell that waits at an await
+    loop_guard=LoopGuardConfig(),  # ends exact repeats early (7 repeats in 15 calls)
+)
 
-async def main() -> int:
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--model", help="LiteLLM model string, e.g. ollama_chat/qwen2.5-coder:14b")
     parser.add_argument("--api-base", help="Endpoint of the local server")
@@ -255,7 +268,27 @@ async def main() -> int:
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--watchdog", type=float, default=300.0, metavar="SECONDS",
                         help="End the process after this long without any event (0 disables)")
-    args = parser.parse_args()
+    parser.add_argument("--profile", choices=["scenario", "recommended"], default="scenario",
+                        help="CodeActConfig to use: the scenario's own, or the recommended one")
+    parser.add_argument("--wall-clock", type=float, default=0.0, metavar="SECONDS",
+                        help="Run in a child process and kill it after this long (0 disables)")
+    parser.add_argument("--llm-request-timeout", type=float, default=None, metavar="SECONDS",
+                        help="Ceiling for one request to the model server (NOOA default: 600)")
+    parser.add_argument("--llm-read-timeout", type=float, default=None, metavar="SECONDS",
+                        help="Longest gap between bytes from the model server (NOOA default: 60)")
+    return parser
+
+
+async def run(args: argparse.Namespace) -> int:
+    parser = build_parser()
+    client_options: dict[str, object] = {"max_tokens": args.max_tokens}
+    timeouts = {
+        "request_timeout": args.llm_request_timeout,
+        "read_timeout": args.llm_read_timeout,
+    }
+    timeouts = {name: value for name, value in timeouts.items() if value is not None}
+    if timeouts:
+        client_options["http_config"] = HttpConfig(**timeouts)
 
     if args.scenario:
         mode = args.scenario
@@ -268,14 +301,14 @@ async def main() -> int:
             f"openai/fake-{mode}",
             api_base=f"{fake}/v1",
             api_key="none",
-            max_tokens=args.max_tokens,
+            **client_options,
             # No endpoint-level retries: every failure reaches the CodeAct loop,
             # so the loop's own budget is what is being observed.
             retry_config=RetryConfig(max_retries=0, rate_limit_extra_retries=0),
         )
     elif args.model:
         mode = "real"
-        overrides = {"max_tokens": args.max_tokens}
+        overrides = dict(client_options)
         if args.api_base:
             overrides["api_base"] = args.api_base
         if args.api_key:
@@ -292,11 +325,12 @@ async def main() -> int:
     install_instrumentation()
     if args.watchdog > 0:
         start_watchdog(args.watchdog)
-    config = SCENARIO_CONFIGS[mode]
+    config = RECOMMENDED if args.profile == "recommended" else SCENARIO_CONFIGS[mode]
     agent = make_agent_class(config)(llm=llm)
     items = ["apple", "pear", "plum"]
     expected = Report(total=sum(PRICES[i] for i in items), count=len(items))
-    print(f"mode={mode}  model={args.model or 'fake-' + mode}")
+    profile = "  profile=recommended" if args.profile == "recommended" else ""
+    print(f"mode={mode}  model={args.model or 'fake-' + mode}{profile}")
     print(f"expected result: {expected!r}\n")
 
     outcome = "?"
@@ -316,5 +350,33 @@ async def main() -> int:
     return 0
 
 
+def run_in_this_process(argv: list[str]) -> int:
+    """Entry point of the child process started for --wall-clock."""
+    return asyncio.run(run(build_parser().parse_args(argv)))
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    if args.wall_clock <= 0:
+        return asyncio.run(run(args))
+
+    from guard import WallClockExceeded, run_with_wall_clock
+
+    # The child gets the same arguments without --wall-clock.
+    argv, skip = [], False
+    for arg in sys.argv[1:]:
+        if skip:
+            skip = False
+        elif arg == "--wall-clock":
+            skip = True
+        elif not arg.startswith("--wall-clock="):
+            argv.append(arg)
+    try:
+        return run_with_wall_clock(run_in_this_process, argv, limit=args.wall_clock)
+    except WallClockExceeded as exc:
+        print(f"\n── wall clock ──\n{exc}", flush=True)
+        return 4
+
+
 if __name__ == "__main__":
-    raise SystemExit(asyncio.run(main()))
+    raise SystemExit(main())
