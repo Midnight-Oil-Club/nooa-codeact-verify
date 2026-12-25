@@ -60,15 +60,17 @@
 | B12 | `return_result` 驗證失敗超過預算 | 丟 `ResultValidationLimitExceeded` | `codeact.py:2524` | 已驗證（`badresult`） |
 | B13 | 連續截斷 3 次 | 丟 `OutputTokensExhausted` | `codeact.py:1289` | 已驗證（`truncated`） |
 | B14 | LLM API 連續錯誤 | 獨立計數，達上限丟 `GenerationError` | `codeact.py:1256` | 已驗證（`apierror`） |
-| B15 | 一次回覆多個工具呼叫，前面失敗 | 後面的補上 `Not executed` 結果 | `codeact.py:1660` | 讀碼推論 |
-| B16 | cell 內呼叫 `return_result()` | 立刻停止執行並完成 | `codeact.py:485` | 讀碼推論 |
-| B17 | cell 內寫明確的 `return` | 型別符合就自動完成 | `codeact.py:2209` | 讀碼推論 |
-| B18 | 相同的成功 cell 重複 | 先警告，再重複就停止 | `loop_guard.py` | 讀碼推論 |
-| B19 | cell 執行逾時（`cell_timeout`） | 中斷並回報 | `codeact.py:3519` | 讀碼推論 |
-| B20 | 程式碼包在 markdown 圍欄裡 | 自動去掉圍欄後執行 | `codeact.py:2209` | 讀碼推論 |
-| B21 | AST 檢查不通過 | 當成 cell 錯誤回饋，不丟例外 | `codeact.py:3519` | 讀碼推論 |
-| B22 | 空回應 | `error_count+1`，提醒用工具 | `codeact.py:1468` | 讀碼推論 |
+| B15 | 一次回覆多個工具呼叫 | 遇到失敗或完成就停，後面的補上 `Not executed` 結果 | `codeact.py:1660` | 已驗證（`multicall`） |
+| B16 | cell 內呼叫 `return_result()` | 立刻停止執行並完成 | `codeact.py:485` | 已驗證（`inlinereturn`） |
+| B17 | cell 內寫明確的 `return` | 型別符合就自動完成；裸運算式不會完成 | `codeact.py:2209` | 已驗證（`explicitreturn`） |
+| B18 | 相同的成功 cell 重複 | 先警告，再重複就停止 | `loop_guard.py` | 已驗證（`repeatok`） |
+| B19 | cell 在 `await` 處等待超過 `cell_timeout` | 中斷並回報 `TimeoutError` | `codeact.py:3519` | 已驗證（`celltimeout`） |
+| B20 | 程式碼包在 markdown 圍欄裡 | 自動去掉圍欄後執行 | `codeact.py:2209` | 已驗證（`fenced`） |
+| B21 | AST 檢查不通過 | 當成 cell 錯誤回饋，不丟例外，不計入 `error_count` | `codeact.py:3519` | 已驗證（`astcheck`） |
+| B22 | 空回應 | 依 `finish_reason` 走不同分支（見下方觀察） | `codeact.py:1374`、`codeact.py:1468` | 已驗證（`empty`），和原本的預期不同 |
 | B23 | 預設設定下沒有終止條件 | 失敗 cell 不會耗盡任何預算 | `strategy_config.py:65` | 部分驗證（`nonstop` 證實 `error_count` 不增加；「不會停」本身無法用有限次執行證明） |
+| B24 | 不讓出控制權的 cell 超過 `cell_timeout` | 驗證前未預期 | `cell_deadline.py` | 已驗證（`celltimeout`）：**不會被中斷** |
+| B25 | `while True` 且沒有出口的 cell | 驗證前預期會被 AST 檢查（E303）擋下 | `code_validator.py:1495` | 已驗證（`infiniteloop`）：**沒有被擋下，行程卡死** |
 
 ### 驗證過程中的觀察
 
@@ -82,6 +84,32 @@
 | B13 | 第 3 次截斷結束。這時兩個上限同時到達：`length_recoveries` 已經是 2，`error_count` 也到 3/3。用預設值無法分辨是哪一個先生效 |
 | B14 | 連續 3 次 HTTP 500 後結束。`iteration` 全程是 0，API 錯誤不算回合，只受 `api_errors` 限制。錯誤訊息寫「after 3 retries」，實際是 3 次嘗試 |
 | B12、B8 | `ResultValidationLimitExceeded` 和 `LoopDetectedError` 結束時，最後一個 `AfterTurn` 的 `is_final` 是 `False`。依賴 `is_final` 判斷生成是否結束的監聽程式會漏掉這兩種情況 |
+
+### 第二、三批的觀察（B15 到 B25）
+
+| 分支 | 觀察 |
+|---|---|
+| B15 | 第一個 cell 失敗後，後兩個得到 `Not executed: an earlier call in this response (execute_python call 1) failed`。另一種情況：`return_result` 成功後，它後面的 cell 得到 `Not executed: an earlier call in this response already finished the turn` |
+| B16 | `return_result()` 之前的 `print` 有輸出，之後的沒有。一個回合就完成 |
+| B17 | 裸運算式 `Report(...)` 只顯示成 cell 的值，不會完成。`return 'sixty'`（型別不符）也不會完成，而且**模型不會收到任何錯誤訊息**，cell 狀態是 `COMPLETE` |
+| B18 | 設定 `repeat_threshold=3`：第 3 次執行後收到警告，第 4 次**照樣執行**，執行完才丟 `LoopDetectedError`。和失敗重複（B8）不同，成功重複的 cell 不會被擋下 |
+| B19 | `await asyncio.sleep(30)` 在 1.0 秒時被中斷，回報 `TimeoutError`。逾時是 cell 的輸出，不計入 `error_count` |
+| B20 | 圍欄被去掉，程式碼正常執行 |
+| B21 | 被擋下的有：重新綁定 `return_result`、`time.sleep()`、`eval()`、`import subprocess`、存取 `__subclasses__`、`raise SystemExit`。七個 cell 之後 `error_count` 仍是 0 |
+| B21 | **定義 class 沒有被擋下**（`class Helper: pass` 正常執行）。原始碼註解寫 REPL 規則包含「no classes」，但實際沒有這項檢查 |
+| B22 | 空回應且 `finish_reason=stop`：走純文字分支，`text_only+1`，`error_count` 不變。空回應且 `finish_reason=tool_calls`（但沒有工具呼叫）：才走空回應分支，`error_count+1`，而且 `iteration` 不增加 |
+
+### 兩個會讓行程卡住的情況（B24、B25）
+
+這兩項是驗證過程中才發現的，都和問題 Q2（迴圈能不能保證終止）直接相關。
+
+**B24：`cell_timeout` 只能中斷會 `await` 的程式碼。** `celltimeout` 情境設定 `cell_timeout=1.0`，第二個 cell 是一個不含 `await` 的 4 秒忙碌迴圈。它跑滿 4 秒，狀態是 `COMPLETE`，沒有逾時錯誤。原因是 cell 在事件迴圈所在的執行緒內執行，逾時用 `asyncio.timeout` 實作，只有在 `await` 處才能取消。
+
+**B25：`while True: pass` 會讓整個行程永久卡住。** `infiniteloop` 情境設定了 `cell_timeout=1.0`，cell 內容是 `while True:` 加 `pass`。AST 檢查沒有擋下它，`cell_timeout` 也沒有作用，行程一直卡到驗證腳本的 watchdog 在 10 秒後強制結束它。
+
+NOOA 裡有偵測這種迴圈的檢查（`REPLPolicyValidator`，錯誤碼 E303），但 `UnifiedCodeValidator` 預設 `include_repl_policy=False`，而且在這個 commit 的 `src/` 裡沒有任何地方把它設成 `True`。CodeAct 另外用的 `GeneratedCodeValidator` 只檢查「async 方法忘了 await」。這一段是讀碼得知；「沒有被擋下、行程卡死」是執行結果。
+
+這代表迴圈層的任何設定（`max_iterations`、`loop_guard`、`cell_timeout`）都擋不住這種 cell。要保證終止，必須在行程外面加上限制，例如用子行程加上牆鐘時間上限。這是 [#5](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/5) 要處理的。
 
 B14 的情境關掉了端點層的重試（`RetryConfig(max_retries=0)`），讓每次失敗都直接到達迴圈。NOOA 預設的 `RetryConfig` 會在每個回合內先重試 3 次並退避，這部分是讀碼得知，沒有執行。
 
@@ -104,7 +132,7 @@ B14 的情境關掉了端點層的重試（`RetryConfig(max_retries=0)`），讓
 
 | 問題 | 通過條件 |
 |---|---|
-| Q1 | 涵蓋表 B1 到 B22 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
+| Q1 | 涵蓋表 B1 到 B25 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
 | Q2 | 提出一組建議設定，並用腳本化情境證明：在該設定下，每一種「永不回傳」的模型行為都會在有限回合內結束 |
 | Q3 | 至少 3 個不同的本機模型、每個任務至少 5 次，有完成率和回合數 |
 | Q4 | 有各修復分支的觸發次數統計 |
@@ -112,6 +140,7 @@ B14 的情境關掉了端點層的重試（`RetryConfig(max_retries=0)`），讓
 
 ## 8. 風險與限制
 
+- **會卡死行程的 cell**。`infiniteloop` 情境一定要搭配 `--watchdog` 執行（預設 300 秒，建議設 10）。用真實模型執行時 watchdog 也是開著的。
 - **腳本 patch 了 NOOA 內部類別**。NOOA 升級後可能失效，所以版本固定在一個 commit。
 - **假伺服器的回覆格式是我們自己寫的**，不保證和每個真實後端完全相同。第二層驗證用來補這一點。
 - **本機模型的輸出不固定**，單次結果不能當結論。

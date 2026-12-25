@@ -29,6 +29,22 @@ def _tool(name: str, args: dict | str, n: int) -> dict:
     }
 
 
+def _tools(calls: list[tuple[str, dict]], n: int) -> dict:
+    """One reply carrying several tool calls."""
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": f"call_{n}_{i}",
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }
+            for i, (name, args) in enumerate(calls)
+        ],
+    }
+
+
 def _text(text: str) -> dict:
     return {"role": "assistant", "content": text}
 
@@ -104,7 +120,157 @@ def apierror(n: int) -> int:
     return 500
 
 
+# ── tool-call handling and the ways a call can finish ───────────────────────
+
+_GOOD_RESULT = {"result": {"total": 60, "count": 3}}
+_COMPUTE = "total = sum(self.price(i) for i in items)"
+
+
+def _then_return(steps: list[tuple[dict, str]], n: int) -> tuple[dict, str]:
+    """The scripted steps in order, then a valid return_result for any later turn."""
+    if n < len(steps):
+        return steps[n]
+    return _tool("return_result", _GOOD_RESULT, n), "tool_calls"
+
+
+def multicall(n: int) -> tuple[dict, str]:
+    """Several tool calls in one reply: first with a failing call, then a finishing one."""
+    steps = [
+        # 1. The first of three cells fails: the other two must not run.
+        (
+            _tools(
+                [
+                    ("execute_python", {"code": "raise RuntimeError('first call fails')"}),
+                    ("execute_python", {"code": "print('second call ran')"}),
+                    ("execute_python", {"code": "print('third call ran')"}),
+                ],
+                n,
+            ),
+            "tool_calls",
+        ),
+        # 2. A cell, a valid return_result, then a cell after the finish.
+        (
+            _tools(
+                [
+                    ("execute_python", {"code": _COMPUTE + "\nprint(total)"}),
+                    ("return_result", _GOOD_RESULT),
+                    ("execute_python", {"code": "print('call after the finish ran')"}),
+                ],
+                n,
+            ),
+            "tool_calls",
+        ),
+    ]
+    return _then_return(steps, n)
+
+
+def inlinereturn(n: int) -> tuple[dict, str]:
+    """return_result() called inside the cell, with code after it."""
+    code = (
+        _COMPUTE + "\n"
+        "print('before return_result')\n"
+        "return_result(Report(total=total, count=len(items)))\n"
+        "print('after return_result')"
+    )
+    return _then_return([(_tool("execute_python", {"code": code}, n), "tool_calls")], n)
+
+
+def explicitreturn(n: int) -> tuple[dict, str]:
+    """A bare expression of the return type, then an explicit `return` of it."""
+    steps = [
+        # 1. A bare expression: shown as the cell's value, but must not finish the call.
+        (_tool("execute_python", {"code": "Report(total=60, count=3)"}, n), "tool_calls"),
+        # 2. An explicit return of the wrong type: must not finish either.
+        (_tool("execute_python", {"code": "return 'sixty'"}, n), "tool_calls"),
+        # 3. An explicit return of the right type.
+        (_tool("execute_python", {"code": "return Report(total=60, count=3)"}, n), "tool_calls"),
+    ]
+    return _then_return(steps, n)
+
+
+def fenced(n: int) -> tuple[dict, str]:
+    """The cell's code wrapped in a markdown fence."""
+    code = "```python\n" + _COMPUTE + "\nprint('total is', total)\n```"
+    return _then_return([(_tool("execute_python", {"code": code}, n), "tool_calls")], n)
+
+
+def empty(n: int) -> tuple[dict, str]:
+    """Replies with neither text nor a tool call, under two finish reasons."""
+    steps = [
+        # 1. Empty, and the provider says it stopped normally.
+        ({"role": "assistant", "content": ""}, "stop"),
+        # 2. Empty, and the provider says it made tool calls (but sent none).
+        ({"role": "assistant", "content": ""}, "tool_calls"),
+    ]
+    return _then_return(steps, n)
+
+
+# ── guards ──────────────────────────────────────────────────────────────────
+
+
+def repeatok(n: int) -> tuple[dict, str]:
+    """The same succeeding cell every turn (comments differ, code and output do not)."""
+    code = f"# look again, attempt {n}\nprint(sum(self.price(i) for i in items))"
+    return _tool("execute_python", {"code": code}, n), "tool_calls"
+
+
+def celltimeout(n: int) -> tuple[dict, str]:
+    """Cells that outlast cell_timeout: one that awaits, one that never yields."""
+    steps = [
+        # 1. Waits at an await point for far longer than the timeout.
+        (
+            _tool("execute_python", {"code": "import asyncio\nawait asyncio.sleep(30)"}, n),
+            "tool_calls",
+        ),
+        # 2. Spins for 4 seconds without ever awaiting.
+        (
+            _tool(
+                "execute_python",
+                {
+                    "code": "import time\n"
+                    "end = time.monotonic() + 4\n"
+                    "while time.monotonic() < end:\n"
+                    "    pass\n"
+                    "print('busy loop finished')"
+                },
+                n,
+            ),
+            "tool_calls",
+        ),
+    ]
+    return _then_return(steps, n)
+
+
+def infiniteloop(n: int) -> tuple[dict, str]:
+    """`while True` with no exit. Run it only with the script's watchdog on."""
+    return _tool("execute_python", {"code": "while True:\n    pass"}, n), "tool_calls"
+
+
+def astcheck(n: int) -> tuple[dict, str]:
+    """Cells the static checks are expected to reject before they run."""
+    cells = [
+        "class Helper:\n    pass\nprint('class defined')",
+        "return_result = 5\nprint('return_result rebound')",
+        "import time\ntime.sleep(1)\nprint('slept')",
+        "print(eval('1 + 1'))",
+        "import subprocess\nprint('subprocess imported')",
+        "print(().__class__.__subclasses__())",
+        "raise SystemExit(1)",
+    ]
+    steps = [(_tool("execute_python", {"code": code}, n), "tool_calls") for code in cells]
+    return _then_return(steps, n)
+
+
 SCENARIOS = {
+    "fake-multicall": multicall,
+    "fake-inlinereturn": inlinereturn,
+    "fake-explicitreturn": explicitreturn,
+    "fake-fenced": fenced,
+    "fake-empty": empty,
+    "fake-repeatok": repeatok,
+    "fake-celltimeout": celltimeout,
+    "fake-astcheck": astcheck,
+    "fake-infiniteloop": infiniteloop,
     "fake-branches": branches,
     "fake-nonstop": nonstop,
     "fake-loopguard": loopguard,

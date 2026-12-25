@@ -14,9 +14,9 @@
 | 項目 | 狀態 |
 |---|---|
 | 原始碼分析（commit `158b835`） | 完成 |
-| 腳本化假 LLM 的八個情境 | 完成，紀錄在 [results/baseline/](results/baseline/) |
+| 腳本化假 LLM 的 17 個情境 | 完成，涵蓋表 25 項中 24 項已驗證，紀錄在 [results/baseline/](results/baseline/) |
 | 真實本機模型 | **尚未執行**（[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)） |
-| 其餘分支（多重工具呼叫、cell 逾時、AST 檢查等） | 尚未驗證（[#3](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/3)、[#4](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/4)） |
+| 保證終止的建議設定 | 尚未完成（[#5](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/5)） |
 
 ## 這個 repo 有什麼
 
@@ -24,7 +24,7 @@
 |---|---|
 | `verify_codeact.py` | 執行一次 CodeAct 生成方法，印出迴圈記錄的每個事件，以及計數器（`iteration`、`error_count`、純文字次數、結果驗證錯誤）每次變化的時間點 |
 | `fake_llm_server.py` | OpenAI 相容的腳本化伺服器。它不是模型，每個情境是一串固定的回覆，用來穩定地觸發迴圈的各個分支 |
-| `results/baseline/` | 八個腳本化情境的完整輸出 |
+| `results/baseline/` | 所有腳本化情境的完整輸出 |
 | `docs/` | 驗證計劃與 PoC 計劃 |
 
 ## 安裝
@@ -61,7 +61,17 @@ python fake_llm_server.py --port 8765 &
 python verify_codeact.py --scenario branches
 ```
 
-可用的情境：`branches`、`nonstop`、`loopguard`、`textonly`、`retrylimit`、`badresult`、`truncated`、`apierror`。每次執行都會從該情境的第一個回覆開始，不需要重啟假伺服器。
+每次執行都會從該情境的第一個回覆開始，不需要重啟假伺服器。`python verify_codeact.py --help` 會列出所有情境。
+
+| 類別 | 情境 |
+|---|---|
+| 綜合 | `branches`、`nonstop`、`loopguard` |
+| 預算用完而結束 | `textonly`、`retrylimit`、`badresult`、`truncated`、`apierror` |
+| 工具呼叫與完成路徑 | `multicall`、`inlinereturn`、`explicitreturn`、`fenced`、`empty` |
+| 防護機制 | `repeatok`、`celltimeout`、`astcheck` |
+| 會卡死行程 | `infiniteloop`（請加 `--watchdog 10`） |
+
+腳本有一個 watchdog：超過 `--watchdog` 秒（預設 300）沒有任何事件，就強制結束行程。
 
 ## 已驗證的結果
 
@@ -98,6 +108,16 @@ python verify_codeact.py --scenario branches
 | `apierror` | HTTP 500 | `GenerationError` | API 錯誤的連續計數（上限是 `max_retries`） |
 
 這五種預算互相獨立：`textonly`、`badresult`、`apierror` 結束時 `error_count` 都還是 0。逐項觀察見[驗證計劃](docs/verification-plan.md)第 5 節。
+
+### 重要發現：有些 cell 會讓行程卡死，迴圈層的設定擋不住
+
+| 情境 | cell 內容 | 設定 | 結果 |
+|---|---|---|---|
+| `celltimeout` | `await asyncio.sleep(30)` | `cell_timeout=1.0` | 1.0 秒時被中斷，回報 `TimeoutError` |
+| `celltimeout` | 不含 `await` 的 4 秒忙碌迴圈 | `cell_timeout=1.0` | **跑滿 4 秒，沒有逾時** |
+| `infiniteloop` | `while True: pass` | `cell_timeout=1.0` | **沒有被 AST 檢查擋下，行程卡死**，由腳本的 watchdog 在 10 秒後強制結束 |
+
+`cell_timeout` 只能在 `await` 處中斷程式碼。NOOA 原始碼裡有偵測 `while True` 的檢查（E303），但在這個 commit 沒有啟用（讀碼得知）。所以 `max_iterations`、`loop_guard`、`cell_timeout` 都擋不住一個不讓出控制權的 cell，要保證終止必須在行程外面加限制。細節見[驗證計劃](docs/verification-plan.md)第 5 節的 B24、B25。
 
 ### 重要發現：預設設定下迴圈可能不會停
 

@@ -1,0 +1,24 @@
+mode=inlinereturn  model=fake-inlinereturn
+expected result: Report(total=60, count=3)
+
+[  0.17s] session   max_iterations=20 max_retries=3 loop_guard=off
+[  0.17s] Task      ## Task: summarize Add up the prices of the items with self.price() and report the total and the co…
+[  0.17s] ToolCallE execute_python({'code': '# Inspecting inputs for summarize().\nprint(f"Task: summarize()")\nprint(f"\\nitems ({type(items)._…)
+[  0.17s]   update  tool result -> RUNNING: status: accepted
+[  0.18s]   update  tool result -> COMPLETE: status: accepted
+[  0.18s] PythonOut Out[1] status=COMPLETE stdout='Task: summarize() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Report(BaseModel): """Total pric…'
+[  0.18s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.20s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.33s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.33s] ToolCallE execute_python({'code': "total = sum(self.price(i) for i in items)\nprint('before return_result')\nreturn_result(Report(tota…)
+[  0.33s]   update  tool result -> RUNNING: status: accepted
+[  0.34s]   update  tool result -> COMPLETE: status: accepted
+[  0.34s] PythonOut Out[2] status=COMPLETE stdout='before return_result' value='total=60 count=3'
+[  0.34s] ToolCallE return_result({'result': {'total': 60, 'count': 3}}) -> COMPLETE: Result accepted (inline).
+[  0.34s] AfterTurn turn 1 ends: final=True success=True exception=None
+
+── summary ──
+outcome:        returned Report(total=60, count=3)  (correct)
+LLM turns:      1
+cells executed: 2 (includes prefill cells)
+final counters: iteration=1 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0

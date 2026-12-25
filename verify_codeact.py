@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
+import threading
 import time
 import urllib.request
 
@@ -71,8 +73,36 @@ _session: CodeActSession | None = None
 _stats = {"llm_turns": 0, "cells": 0, "counter_changes": 0}
 
 
+_last_event = time.monotonic()
+
+
 def _log(kind: str, text: str) -> None:
-    print(f"[{time.monotonic() - _t0:6.2f}s] {kind:<9} {text}", flush=True)
+    global _last_event
+    _last_event = time.monotonic()
+    print(f"[{_last_event - _t0:6.2f}s] {kind:<9} {text}", flush=True)
+
+
+def start_watchdog(limit: float) -> None:
+    """End the process when nothing has been logged for ``limit`` seconds.
+
+    A cell that never awaits holds the event loop, so nothing inside the loop
+    can stop it; a thread still gets to run and can end the process.
+    """
+
+    def watch() -> None:
+        while True:
+            time.sleep(0.5)
+            idle = time.monotonic() - _last_event
+            if idle >= limit:
+                print(
+                    f"\n── watchdog ──\nno event for {idle:.0f}s: the process is stuck "
+                    f"(most likely inside a cell that never yields). Ending it.\n"
+                    f"counters at the time: {_counters()}",
+                    flush=True,
+                )
+                os._exit(3)
+
+    threading.Thread(target=watch, daemon=True).start()
 
 
 def _clip(value: object, limit: int = 150) -> str:
@@ -196,6 +226,20 @@ SCENARIO_CONFIGS = {
     "badresult": CodeActConfig(max_iterations=20),
     "truncated": CodeActConfig(max_iterations=20),
     "apierror": CodeActConfig(max_iterations=20),
+    # Tool-call handling and completion paths: defaults.
+    "multicall": CodeActConfig(max_iterations=20),
+    "inlinereturn": CodeActConfig(max_iterations=20),
+    "explicitreturn": CodeActConfig(max_iterations=20),
+    "fenced": CodeActConfig(max_iterations=20),
+    "empty": CodeActConfig(max_iterations=20),
+    # Guards.
+    "repeatok": CodeActConfig(
+        max_iterations=20, loop_guard=LoopGuardConfig(repeat_threshold=3, window=10)
+    ),
+    "celltimeout": CodeActConfig(max_iterations=20, cell_timeout=1.0),
+    "astcheck": CodeActConfig(max_iterations=20),
+    # cell_timeout is set to show that it does not end this cell.
+    "infiniteloop": CodeActConfig(max_iterations=20, cell_timeout=1.0),
 }
 SCENARIOS = [name for name in SCENARIO_CONFIGS if name != "real"]
 
@@ -209,6 +253,8 @@ async def main() -> int:
                         help="Use the scripted fake server instead of a real model")
     parser.add_argument("--fake-port", type=int, default=8765)
     parser.add_argument("--max-tokens", type=int, default=4096)
+    parser.add_argument("--watchdog", type=float, default=300.0, metavar="SECONDS",
+                        help="End the process after this long without any event (0 disables)")
     args = parser.parse_args()
 
     if args.scenario:
@@ -244,6 +290,8 @@ async def main() -> int:
     litellm.suppress_debug_info = True
 
     install_instrumentation()
+    if args.watchdog > 0:
+        start_watchdog(args.watchdog)
     config = SCENARIO_CONFIGS[mode]
     agent = make_agent_class(config)(llm=llm)
     items = ["apple", "pear", "plum"]

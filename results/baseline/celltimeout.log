@@ -1,0 +1,35 @@
+mode=celltimeout  model=fake-celltimeout
+expected result: Report(total=60, count=3)
+
+[  0.20s] session   max_iterations=20 max_retries=3 loop_guard=off
+[  0.20s] Task      ## Task: summarize Add up the prices of the items with self.price() and report the total and the co…
+[  0.20s] ToolCallE execute_python({'code': '# Inspecting inputs for summarize().\nprint(f"Task: summarize()")\nprint(f"\\nitems ({type(items)._…)
+[  0.20s]   update  tool result -> RUNNING: status: accepted
+[  0.21s]   update  tool result -> COMPLETE: status: accepted
+[  0.21s] PythonOut Out[1] status=COMPLETE stdout='Task: summarize() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Report(BaseModel): """Total pric…'
+[  0.21s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.22s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.36s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.37s] ToolCallE execute_python({'code': 'import asyncio\nawait asyncio.sleep(30)'})
+[  0.37s]   update  tool result -> RUNNING: status: accepted
+[  1.37s]   update  tool result -> ERROR: status: accepted
+[  1.37s] PythonOut Out[2] status=ERROR error='TimeoutError: Code execution timed out after 1.0 seconds; the cell was stopped and whatever it awaited was ca…'
+[  1.37s] AfterTurn turn 1 ends: final=False success=False exception=None
+[  1.37s] BeforeTur turn 2 begins   [iteration=1 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  1.40s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  1.40s] ToolCallE execute_python({'code': "import time\nend = time.monotonic() + 4\nwhile time.monotonic() < end:\n pass\nprint('busy loop fin…)
+[  1.40s]   update  tool result -> RUNNING: status: accepted
+[  5.40s]   update  tool result -> COMPLETE: status: accepted
+[  5.40s] PythonOut Out[3] status=COMPLETE stdout='busy loop finished'
+[  5.40s] AfterTurn turn 2 ends: final=False success=False exception=None
+[  5.40s] BeforeTur turn 3 begins   [iteration=2 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  5.42s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  5.42s] ToolCallE return_result({'result': {'total': 60, 'count': 3}})
+[  5.42s]   update  tool result -> COMPLETE: Result accepted.
+[  5.42s] AfterTurn turn 3 ends: final=True success=True exception=None
+
+── summary ──
+outcome:        returned Report(total=60, count=3)  (correct)
+LLM turns:      3
+cells executed: 3 (includes prefill cells)
+final counters: iteration=3 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0
