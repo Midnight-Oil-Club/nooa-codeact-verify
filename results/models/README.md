@@ -134,6 +134,8 @@ python summarize_results.py results/models/*/run.jsonl
 python llama_speed.py results/models/*/server.log
 ```
 
+在有 GPU 的機器上（例如 Apple Silicon 的 Mac），加上 `LLAMA_ARGS="-ngl 99"` 把所有層放到 GPU。
+
 `run_llamacpp.sh` 會自己啟動和關閉 `llama-server`。已經有 5 筆紀錄的任務會跳過，所以中斷後可以直接重跑同一個指令。
 
 ## 限制
