@@ -31,6 +31,7 @@ Issue：[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)
 | 目的 | 確認腳本接上真實本機模型能跑，並拿到第一批觀察 |
 | 工作 | 用至少一個支援 tool calling 的本機模型跑 `verify_codeact.py`，把完整輸出存進 `results/models/` |
 | 完成條件 | 至少一個模型有完整 log；如果腳本或假伺服器的格式和真實後端不合，開 issue 記錄 |
+| 狀態 | 完成。qwen2.5 3B（llama.cpp）的第一次執行在 [results/models/qwen2.5-3b/smoke.log](../results/models/qwen2.5-3b/smoke.log)。腳本和真實後端的格式相容；發現的一個問題（腳本的輸出會被模型看到）已修正，見[驗證計劃](verification-plan.md)第 8 節 |
 | 相依 | 無 |
 
 ### 階段 2：補齊腳本化情境
@@ -66,7 +67,7 @@ Issue：[#6](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/6)�
 | 目的 | 回答 Q3 和 Q4 |
 | 工作 | 把任務從 1 個擴充到 5 個左右（單步查詢、多步計算、需要呼叫多個方法、巢狀型別的回傳、需要從錯誤中修正）；加上 `--repeat N` 和 JSON 輸出；用至少 3 個本機模型各跑 5 次 |
 | 完成條件 | 有一張「模型 × 任務」的表，列出完成率、回合數中位數、各修復分支的觸發次數 |
-| 狀態 | 工具完成（#6）：5 個任務、`--repeat`、`--json`、`summarize_results.py`，用腳本化情境驗證過。真實模型的執行（#7）還沒做 |
+| 狀態 | 工具完成（#6）：5 個任務、`--repeat`、`--json`、`summarize_results.py`，用腳本化情境驗證過。真實模型的執行完成（#7）：llama3.2 1B、granite-4.0-micro 3B、qwen2.5 3B 各 25 次，答對率 0%、16%、16%，都沒有達到 80% 的門檻，見 [results/models/](../results/models/README.md) |
 | 相依 | 階段 1 |
 
 ### 階段 5：隔離

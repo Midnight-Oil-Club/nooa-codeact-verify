@@ -297,6 +297,41 @@ def astcheck(n: int) -> tuple[dict, str]:
     return _then_return(steps, n)
 
 
+# ── a cell that calls another generation method of the agent ────────────────
+
+_RETURN_REPORT = "return_result(Report(total=sum(self.price(i) for i in items), count=len(items)))"
+
+
+def nested(n: int) -> tuple[dict, str]:
+    """A cell calls the method being generated, then another generation method.
+
+    The first is rejected before it runs. The second, self.lookup(), starts a
+    second CodeAct session inside the cell. Replies are served in the order the
+    requests arrive: two turns of the outer call, the nested call's only turn,
+    then the outer call's last turn.
+    """
+    cells = [
+        "report = await self.summarize(items)",
+        "pear = await self.lookup('pear')\nprint(pear)",
+        "return_result(Price(item=item, price=self.price(item)))",
+        "total = self.price('apple') + pear.price + self.price('plum')\n"
+        "return_result(Report(total=total, count=len(items)))",
+    ]
+    code = cells[min(n, len(cells) - 1)]
+    return _tool("execute_python", {"code": code}, n), "tool_calls"
+
+
+def nestedslow(n: int) -> tuple[dict, str]:
+    """As nested, but the nested call never returns: its cell waits for 30 seconds."""
+    cells = [
+        "pear = await self.lookup('pear')",
+        "import asyncio\nawait asyncio.sleep(30)",
+        _RETURN_REPORT,
+    ]
+    code = cells[min(n, len(cells) - 1)]
+    return _tool("execute_python", {"code": code}, n), "tool_calls"
+
+
 # ── checks of the tasks and of the run records ──────────────────────────────
 
 
@@ -349,6 +384,8 @@ def _solver(task: str):
 SCENARIOS = {
     "fake-wronganswer": wronganswer,
     **{f"fake-solve-{task}": _solver(task) for task in _SOLUTIONS},
+    "fake-nested": nested,
+    "fake-nestedslow": nestedslow,
     "fake-multicall": multicall,
     "fake-inlinereturn": inlinereturn,
     "fake-explicitreturn": explicitreturn,

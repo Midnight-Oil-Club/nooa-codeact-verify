@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import contextvars
 import datetime
 import json
 import os
@@ -41,6 +43,7 @@ from nooa.config import CodeActConfig
 from nooa.config.strategy_config import LoopGuardConfig
 from nooa.runtime.event_manager import EventManager
 from nooa.runtime.harness_metrics import HarnessMetrics
+from nooa.strategies import codeact as codeact_module
 from nooa.strategies.codeact import CodeActSession
 from nooa.unifiedllm.http_config import HttpConfig
 from nooa.unifiedllm.registry import get_llm_client
@@ -125,23 +128,52 @@ _session: CodeActSession | None = None
 _stats: Counter[str] = Counter()
 _branches: Counter[str] = Counter()
 _harness: Counter[str] = Counter()
-_in_turns = False  # False while the prefill cells run, before the first turn
+
+
+@dataclass
+class _Call:
+    """One generation call. ``depth`` is 1 for the call under test and 2 or more
+    for a call a cell made to another generation method of the agent."""
+
+    depth: int = 1
+    in_turns: bool = False  # False while the prefill cells run, before the first turn
+
+
+_top_call = _Call()
+# Set while a generation call runs. Tasks started inside it (a cell, a nested
+# call) inherit the value, so every event can be traced back to its call.
+_current_call: contextvars.ContextVar[_Call | None] = contextvars.ContextVar(
+    "verify_codeact_call", default=None
+)
+
+
+def _call() -> _Call:
+    return _current_call.get() or _top_call
 
 
 def _reset_run_state() -> None:
-    global _t0, _last_event, _session, _in_turns
+    global _t0, _last_event, _session, _top_call
     _t0 = _last_event = time.monotonic()
     _session = None
-    _in_turns = False
+    _top_call = _Call()
     _stats.clear()
     _branches.clear()
     _harness.clear()
 
 
 def _log(kind: str, text: str) -> None:
+    """Print one event line; events of a nested call are marked with ``┆``.
+
+    NOOA redirects ``sys.stdout`` while a cell runs and shows what was printed to
+    the model. An event of a nested call happens inside a cell, so the line goes
+    to the process's real stdout: the model must never see this script's output.
+    """
     global _last_event
     _last_event = time.monotonic()
-    print(f"[{_last_event - _t0:6.2f}s] {kind:<9} {text}", flush=True)
+    mark = "┆ " * (_call().depth - 1)
+    out = sys.__stdout__ or sys.stdout
+    out.write(f"[{_last_event - _t0:6.2f}s] {mark}{kind:<9} {text}\n")
+    out.flush()
 
 
 def start_watchdog(limit: float) -> None:
@@ -206,7 +238,7 @@ _QUIET = {
 
 def _classify_cell(event: object) -> None:
     """Count what happened to one of the model's cells (prefill cells are not counted)."""
-    if not _in_turns:
+    if not _call().in_turns:
         _stats["prefill_cells"] += 1
         return
     _stats["model_cells"] += 1
@@ -252,12 +284,15 @@ def _classify_tool_result(content: object) -> None:
 
 
 def _describe(event: object) -> str | None:
-    global _in_turns
     name = type(event).__name__
     get = lambda field, default="": getattr(event, field, default)  # noqa: E731
     if name == "BeforeTurn":
-        _in_turns = True
+        _call().in_turns = True
         _stats["llm_turns"] += 1
+        if _call().depth > 1:
+            _stats["nested_turns"] += 1
+        if _call().depth > 1:  # the counters shown are those of the call under test
+            return f"turn {get('turn_number')} begins"
         return f"turn {get('turn_number')} begins   [{_counters()}]"
     if name == "AfterTurn":
         return (
@@ -325,11 +360,33 @@ def install_instrumentation() -> None:
     def post_init(self: CodeActSession) -> None:
         global _session
         original_init(self)
-        _session = self
+        if _call().depth == 1:  # the final counters reported are those of the call under test
+            _session = self
         _log("session", f"max_iterations={self.max_iterations} max_retries={self.max_retries} "
              f"loop_guard={'on' if self.loop_guard else 'off'}")
 
     CodeActSession.__post_init__ = post_init  # type: ignore[method-assign]
+
+    # A cell may await another generation method of the agent, which starts a
+    # second CodeAct session inside the first. CodeActStrategy.execute enters
+    # the call's namespace once per generation call, so wrapping that context
+    # manager marks where each call begins and ends.
+    original_enter = codeact_module.enter_call_namespace
+
+    @contextlib.contextmanager
+    def enter_call_namespace(*args: Any, **kwargs: Any) -> Any:
+        outer = _current_call.get()
+        this = _Call(depth=outer.depth + 1) if outer else _top_call
+        if outer:
+            _stats["nested_calls"] += 1
+        token = _current_call.set(this)
+        try:
+            with original_enter(*args, **kwargs) as namespace:
+                yield namespace
+        finally:
+            _current_call.reset(token)
+
+    codeact_module.enter_call_namespace = enter_call_namespace
 
     for method in ("record_error", "reset_errors", "record_text_only", "record_api_error"):
         original = getattr(CodeActSession, method)
@@ -398,6 +455,11 @@ SCENARIO_CONFIGS = {
     "astcheck": CodeActConfig(max_iterations=20),
     # cell_timeout is set to show that it does not end this cell.
     "infiniteloop": CodeActConfig(max_iterations=20, cell_timeout=1.0),
+    # A cell that awaits another generation method of the agent.
+    "nested": CodeActConfig(max_iterations=20),
+    # The same, with a nested call that would take 30 s: the outer cell's
+    # cell_timeout is what ends it.
+    "nestedslow": CodeActConfig(max_iterations=20, cell_timeout=1.0),
 }
 # Scenarios that exist only to be run with --profile recommended.
 for _name in ("busywork", "alternating", "emptyforever", "slowcell", "slowserver"):
@@ -541,6 +603,9 @@ async def run_once(
     print("\n── summary ──")
     print(f"outcome:        {outcome}")
     print(f"LLM turns:      {_stats['llm_turns']}")
+    if _stats["nested_calls"]:
+        print(f"nested calls:   {_stats['nested_calls']} "
+              f"({_stats['nested_turns']} of the LLM turns were theirs)")
     print(f"cells executed: {_stats['cells']} (includes prefill cells)")
     print(f"final counters: {_counters()}")
     return {
@@ -550,12 +615,15 @@ async def run_once(
         "scenario": args.scenario,
         "task": task_name,
         "profile": args.profile,
+        "max_tokens": args.max_tokens,
         "run": repeat,
         "completed": completed,
         "correct": correct,
         "ended_by": ended_by,
         "detail": detail,
         "llm_turns": _stats["llm_turns"],
+        "nested_calls": _stats["nested_calls"],
+        "nested_turns": _stats["nested_turns"],
         "model_cells": _stats["model_cells"],
         "prefill_cells": _stats["prefill_cells"],
         "seconds": seconds,
@@ -573,7 +641,10 @@ def run_in_child(argv: list[str], task_name: str, repeat: int, position: int, to
     return asyncio.run(run_once(args, task_name, repeat, position, total))
 
 
-def _killed_record(args: argparse.Namespace, task_name: str, repeat: int, text: str) -> dict:
+def _killed_record(
+    args: argparse.Namespace, task_name: str, repeat: int, ended_by: str, text: str
+) -> dict:
+    """The record of a run whose process ended before it could report."""
     return {
         "schema": 1,
         "started_at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
@@ -581,12 +652,15 @@ def _killed_record(args: argparse.Namespace, task_name: str, repeat: int, text: 
         "scenario": args.scenario,
         "task": task_name,
         "profile": args.profile,
+        "max_tokens": args.max_tokens,
         "run": repeat,
         "completed": False,
         "correct": None,
-        "ended_by": "WallClockExceeded",
+        "ended_by": ended_by,
         "detail": text,
         "llm_turns": None,
+        "nested_calls": None,
+        "nested_turns": None,
         "model_cells": None,
         "prefill_cells": None,
         "seconds": args.wall_clock,
@@ -609,7 +683,7 @@ def main() -> int:
     exit_code = 0
     for position, (task_name, repeat) in enumerate(runs, 1):
         if args.wall_clock > 0:
-            from guard import WallClockExceeded, run_with_wall_clock
+            from guard import ChildDied, WallClockExceeded, run_with_wall_clock
 
             try:
                 record = run_with_wall_clock(
@@ -618,7 +692,11 @@ def main() -> int:
                 )
             except WallClockExceeded as exc:
                 print(f"\n── wall clock ──\n{exc}", flush=True)
-                record = _killed_record(args, task_name, repeat, str(exc))
+                record = _killed_record(args, task_name, repeat, "WallClockExceeded", str(exc))
+                exit_code = 4
+            except ChildDied as exc:  # the watchdog ended it, or it crashed
+                print(f"\n── child died ──\n{exc}", flush=True)
+                record = _killed_record(args, task_name, repeat, "ChildDied", str(exc))
                 exit_code = 4
         else:
             record = asyncio.run(run_once(args, task_name, repeat, position, total))

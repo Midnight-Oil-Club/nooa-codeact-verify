@@ -11,6 +11,7 @@
        --task all --repeat 5 --wall-clock 600 --json run.jsonl | tee run.log
    python summarize_results.py run.jsonl
    ```
+   用 llama.cpp 的話可以改用 `run_llamacpp.sh`，它會啟動伺服器並跑完整批，範例見 [results/models/README.md](results/models/README.md)。
 3. 開一個 issue，選「本機模型結果回報」範本，填入：
    - 模型名稱、量化方式（例如 Q4_K_M）、參數量；
    - 推論後端與版本（Ollama、LM Studio、llama.cpp、vLLM）；

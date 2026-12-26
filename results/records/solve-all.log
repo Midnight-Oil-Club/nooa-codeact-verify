@@ -3,21 +3,21 @@
 mode=solve  model=fake-solve
 expected result: Price(item='pear', price=20)
 
-[  0.19s] session   max_iterations=20 max_retries=3 loop_guard=off
-[  0.19s] Task      ## Task: lookup Report the price of the item, using self.price(). You are executing `lookup` — code…
-[  0.19s] ToolCallE execute_python({'code': '# Inspecting inputs for lookup().\nprint(f"Task: lookup()")\nprint(f"\\nitem ({type(item).__name__}…)
-[  0.19s]   update  tool result -> RUNNING: status: accepted
-[  0.20s]   update  tool result -> COMPLETE: status: accepted
-[  0.20s] PythonOut Out[1] status=COMPLETE stdout='Task: lookup() item (str): \'pear\' Return type: class Price(BaseModel): """One item and its price.""" item: st…'
-[  0.20s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
-[  0.22s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.36s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.36s] ToolCallE execute_python({'code': 'return_result(Price(item=item, price=self.price(item)))'})
-[  0.36s]   update  tool result -> RUNNING: status: accepted
-[  0.36s]   update  tool result -> COMPLETE: status: accepted
-[  0.36s] PythonOut Out[2] status=COMPLETE value="item='pear' price=20"
-[  0.36s] ToolCallE return_result({'result': {'item': 'pear', 'price': 20}}) -> COMPLETE: Result accepted (inline).
-[  0.36s] AfterTurn turn 1 ends: final=True success=True exception=None
+[  0.14s] session   max_iterations=20 max_retries=3 loop_guard=off
+[  0.14s] Task      ## Task: lookup Report the price of the item, using self.price(). You are executing `lookup` — code…
+[  0.14s] ToolCallE execute_python({'code': '# Inspecting inputs for lookup().\nprint(f"Task: lookup()")\nprint(f"\\nitem ({type(item).__name__}…)
+[  0.14s]   update  tool result -> RUNNING: status: accepted
+[  0.15s]   update  tool result -> COMPLETE: status: accepted
+[  0.15s] PythonOut Out[1] status=COMPLETE stdout='Task: lookup() item (str): \'pear\' Return type: class Price(BaseModel): """One item and its price.""" item: st…'
+[  0.15s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.17s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.30s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.30s] ToolCallE execute_python({'code': 'return_result(Price(item=item, price=self.price(item)))'})
+[  0.30s]   update  tool result -> RUNNING: status: accepted
+[  0.30s]   update  tool result -> COMPLETE: status: accepted
+[  0.30s] PythonOut Out[2] status=COMPLETE value="item='pear' price=20"
+[  0.30s] ToolCallE return_result({'result': {'item': 'pear', 'price': 20}}) -> COMPLETE: Result accepted (inline).
+[  0.30s] AfterTurn turn 1 ends: final=True success=True exception=None
 
 ── summary ──
 outcome:        returned Price(item='pear', price=20)  (correct)
@@ -63,13 +63,13 @@ expected result: Report(total=60, count=3)
 [  0.01s] PythonOut Out[1] status=COMPLETE stdout='Task: summarize() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Report(BaseModel): """Total pric…'
 [  0.01s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
 [  0.02s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.09s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.09s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)\nreturn_result(Report(total=total, count=len(items)))'})
-[  0.09s]   update  tool result -> RUNNING: status: accepted
-[  0.10s]   update  tool result -> COMPLETE: status: accepted
-[  0.10s] PythonOut Out[2] status=COMPLETE value='total=60 count=3'
-[  0.10s] ToolCallE return_result({'result': {'total': 60, 'count': 3}}) -> COMPLETE: Result accepted (inline).
-[  0.10s] AfterTurn turn 1 ends: final=True success=True exception=None
+[  0.03s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.03s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)\nreturn_result(Report(total=total, count=len(items)))'})
+[  0.03s]   update  tool result -> RUNNING: status: accepted
+[  0.03s]   update  tool result -> COMPLETE: status: accepted
+[  0.03s] PythonOut Out[2] status=COMPLETE value='total=60 count=3'
+[  0.03s] ToolCallE return_result({'result': {'total': 60, 'count': 3}}) -> COMPLETE: Result accepted (inline).
+[  0.03s] AfterTurn turn 1 ends: final=True success=True exception=None
 
 ── summary ──
 outcome:        returned Report(total=60, count=3)  (correct)
@@ -88,10 +88,10 @@ expected result: Report(total=60, count=3)
 [  0.01s]   update  tool result -> COMPLETE: status: accepted
 [  0.01s] PythonOut Out[1] status=COMPLETE stdout='Task: summarize() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Report(BaseModel): """Total pric…'
 [  0.01s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
-[  0.02s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.03s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.03s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)\nreturn_result(Report(total=total, count=len(items)))'})
-[  0.03s]   update  tool result -> RUNNING: status: accepted
+[  0.01s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.02s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.02s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)\nreturn_result(Report(total=total, count=len(items)))'})
+[  0.02s]   update  tool result -> RUNNING: status: accepted
 [  0.03s]   update  tool result -> COMPLETE: status: accepted
 [  0.03s] PythonOut Out[2] status=COMPLETE value='total=60 count=3'
 [  0.03s] ToolCallE return_result({'result': {'total': 60, 'count': 3}}) -> COMPLETE: Result accepted (inline).
@@ -114,14 +114,14 @@ expected result: Inventory(value=100, out_of_stock=['pear'])
 [  0.01s]   update  tool result -> COMPLETE: status: accepted
 [  0.01s] PythonOut Out[1] status=COMPLETE stdout='Task: inventory() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Inventory(BaseModel): """Value o…'
 [  0.01s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
-[  0.02s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.03s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.03s] ToolCallE execute_python({'code': 'value = sum(self.price(i) * self.stock(i) for i in items)\nempty = [i for i in items if self.stock(…)
-[  0.03s]   update  tool result -> RUNNING: status: accepted
-[  0.03s]   update  tool result -> COMPLETE: status: accepted
-[  0.03s] PythonOut Out[2] status=COMPLETE value="value=100 out_of_stock=['pear']"
-[  0.03s] ToolCallE return_result({'result': {'value': 100, 'out_of_stock': ['pear']}}) -> COMPLETE: Result accepted (inline).
-[  0.03s] AfterTurn turn 1 ends: final=True success=True exception=None
+[  0.01s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.08s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.08s] ToolCallE execute_python({'code': 'value = sum(self.price(i) * self.stock(i) for i in items)\nempty = [i for i in items if self.stock(…)
+[  0.08s]   update  tool result -> RUNNING: status: accepted
+[  0.09s]   update  tool result -> COMPLETE: status: accepted
+[  0.09s] PythonOut Out[2] status=COMPLETE value="value=100 out_of_stock=['pear']"
+[  0.09s] ToolCallE return_result({'result': {'value': 100, 'out_of_stock': ['pear']}}) -> COMPLETE: Result accepted (inline).
+[  0.09s] AfterTurn turn 1 ends: final=True success=True exception=None
 
 ── summary ──
 outcome:        returned Inventory(value=100, out_of_stock=['pear'])  (correct)
@@ -140,10 +140,10 @@ expected result: Inventory(value=100, out_of_stock=['pear'])
 [  0.01s]   update  tool result -> COMPLETE: status: accepted
 [  0.01s] PythonOut Out[1] status=COMPLETE stdout='Task: inventory() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Inventory(BaseModel): """Value o…'
 [  0.01s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
-[  0.02s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.03s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.03s] ToolCallE execute_python({'code': 'value = sum(self.price(i) * self.stock(i) for i in items)\nempty = [i for i in items if self.stock(…)
-[  0.03s]   update  tool result -> RUNNING: status: accepted
+[  0.01s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.02s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.02s] ToolCallE execute_python({'code': 'value = sum(self.price(i) * self.stock(i) for i in items)\nempty = [i for i in items if self.stock(…)
+[  0.02s]   update  tool result -> RUNNING: status: accepted
 [  0.03s]   update  tool result -> COMPLETE: status: accepted
 [  0.03s] PythonOut Out[2] status=COMPLETE value="value=100 out_of_stock=['pear']"
 [  0.03s] ToolCallE return_result({'result': {'value': 100, 'out_of_stock': ['pear']}}) -> COMPLETE: Result accepted (inline).
@@ -193,9 +193,9 @@ expected result: Order(lines=[Line(item='apple', quantity=2, subtotal=20), Line(
 [  0.01s] PythonOut Out[1] status=COMPLETE stdout='Task: order() quantities (dict): {\'apple\': 2, \'plum\': 3} Return type: class Order(BaseModel): """An order: it…'
 [  0.01s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
 [  0.02s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.03s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.03s] ToolCallE execute_python({'code': 'lines = [Line(item=i, quantity=q, subtotal=q * self.price(i)) for i, q in quantities.items()]\nretu…)
-[  0.03s]   update  tool result -> RUNNING: status: accepted
+[  0.02s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.02s] ToolCallE execute_python({'code': 'lines = [Line(item=i, quantity=q, subtotal=q * self.price(i)) for i, q in quantities.items()]\nretu…)
+[  0.02s]   update  tool result -> RUNNING: status: accepted
 [  0.03s]   update  tool result -> COMPLETE: status: accepted
 [  0.03s] PythonOut Out[2] status=COMPLETE value="lines=[Line(item='apple', quantity=2, subtotal=20), Line(it…"
 [  0.03s] ToolCallE return_result({'result': {'lines': [{'item': 'apple', 'quantity': 2, 'subtotal': 20}, {'item': 'plum', 'quantity': 3, 'subt…) -> COMPLETE: Result accepted (inline).
@@ -218,10 +218,10 @@ expected result: Partial(total=40, skipped=['kiwi', 'fig'])
 [  0.01s]   update  tool result -> COMPLETE: status: accepted
 [  0.01s] PythonOut Out[1] status=COMPLETE stdout='Task: tolerant() items (list): [\'apple\', \'kiwi\', \'plum\', \'fig\'] Return type: class Partial(BaseModel): """Tot…'
 [  0.01s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
-[  0.02s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.03s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.03s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)'})
-[  0.03s]   update  tool result -> RUNNING: status: accepted
+[  0.01s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.02s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.02s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)'})
+[  0.02s]   update  tool result -> RUNNING: status: accepted
 [  0.03s]   update  tool result -> ERROR: status: accepted
 [  0.03s] PythonOut Out[2] status=ERROR error='Traceback (most recent call last): Cell In[2], line 1, in <module> total = sum(self.price(i) for i in items) …'
 [  0.03s] AfterTurn turn 1 ends: final=False success=False exception=None
@@ -229,10 +229,10 @@ expected result: Partial(total=40, skipped=['kiwi', 'fig'])
 [  0.05s] LLMRespon finish_reason=tool_calls tool_calls=1
 [  0.05s] ToolCallE execute_python({'code': 'total, skipped = 0, []\nfor i in items:\n try:\n total += self.price(i)\n except KeyError:\n skippe…)
 [  0.05s]   update  tool result -> RUNNING: status: accepted
-[  0.06s]   update  tool result -> COMPLETE: status: accepted
-[  0.06s] PythonOut Out[3] status=COMPLETE value="total=40 skipped=['kiwi', 'fig']"
-[  0.06s] ToolCallE return_result({'result': {'total': 40, 'skipped': ['kiwi', 'fig']}}) -> COMPLETE: Result accepted (inline).
-[  0.06s] AfterTurn turn 2 ends: final=True success=True exception=None
+[  0.05s]   update  tool result -> COMPLETE: status: accepted
+[  0.05s] PythonOut Out[3] status=COMPLETE value="total=40 skipped=['kiwi', 'fig']"
+[  0.05s] ToolCallE return_result({'result': {'total': 40, 'skipped': ['kiwi', 'fig']}}) -> COMPLETE: Result accepted (inline).
+[  0.05s] AfterTurn turn 2 ends: final=True success=True exception=None
 
 ── summary ──
 outcome:        returned Partial(total=40, skipped=['kiwi', 'fig'])  (correct)
@@ -252,16 +252,16 @@ expected result: Partial(total=40, skipped=['kiwi', 'fig'])
 [  0.01s] PythonOut Out[1] status=COMPLETE stdout='Task: tolerant() items (list): [\'apple\', \'kiwi\', \'plum\', \'fig\'] Return type: class Partial(BaseModel): """Tot…'
 [  0.01s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
 [  0.02s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
-[  0.03s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.03s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)'})
-[  0.03s]   update  tool result -> RUNNING: status: accepted
-[  0.03s]   update  tool result -> ERROR: status: accepted
+[  0.02s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.02s] ToolCallE execute_python({'code': 'total = sum(self.price(i) for i in items)'})
+[  0.02s]   update  tool result -> RUNNING: status: accepted
+[  0.02s]   update  tool result -> ERROR: status: accepted
 [  0.03s] PythonOut Out[2] status=ERROR error='Traceback (most recent call last): Cell In[2], line 1, in <module> total = sum(self.price(i) for i in items) …'
 [  0.03s] AfterTurn turn 1 ends: final=False success=False exception=None
 [  0.03s] BeforeTur turn 2 begins   [iteration=1 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
-[  0.05s] LLMRespon finish_reason=tool_calls tool_calls=1
-[  0.05s] ToolCallE execute_python({'code': 'total, skipped = 0, []\nfor i in items:\n try:\n total += self.price(i)\n except KeyError:\n skippe…)
-[  0.05s]   update  tool result -> RUNNING: status: accepted
+[  0.04s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.04s] ToolCallE execute_python({'code': 'total, skipped = 0, []\nfor i in items:\n try:\n total += self.price(i)\n except KeyError:\n skippe…)
+[  0.04s]   update  tool result -> RUNNING: status: accepted
 [  0.05s]   update  tool result -> COMPLETE: status: accepted
 [  0.05s] PythonOut Out[3] status=COMPLETE value="total=40 skipped=['kiwi', 'fig']"
 [  0.05s] ToolCallE return_result({'result': {'total': 40, 'skipped': ['kiwi', 'fig']}}) -> COMPLETE: Result accepted (inline).

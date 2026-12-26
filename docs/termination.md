@@ -2,7 +2,7 @@
 
 這份文件回答驗證計劃的 Q2：**哪些設定能保證一次 CodeAct 生成一定會結束？**
 
-對象是 NOOA commit `158b835`。所有結論都來自腳本化假伺服器的執行紀錄（[results/termination/](../results/termination/)），不是真實模型。
+對象是 NOOA commit `158b835`。所有結論都來自腳本化假伺服器的執行紀錄（[results/termination/](../results/termination/)）。真實模型的執行結果另外放在 [results/models/](../results/models/README.md)。
 
 ## 結論
 
@@ -77,6 +77,8 @@ except WallClockExceeded:
 
 「耗時」是 log 裡最後一個事件的時間戳，不含行程啟動時間。
 
+另外一種會拖住回合的情況是**巢狀呼叫**：cell 用 `await self.<另一個生成方法>()` 開始第二個 CodeAct session（qwen2.5 3B 的 25 次執行裡有 2 次出現，共 8 次呼叫）。`nestedslow` 情境讓巢狀呼叫裡的 cell 等待 30 秒，外層設定 `cell_timeout=1.0`：1.0 秒時外層 cell 回報 `TimeoutError`，巢狀呼叫一起被取消，外層下一回合正常繼續（[nestedslow.log](../results/baseline/nestedslow.log)）。所以 `cell_timeout` 也限制了巢狀呼叫的時間；沒有設定 `cell_timeout` 時，外層只能等巢狀呼叫自己結束。
+
 ### 為什麼 `max_iterations` 能限制回合數
 
 `alternating` 情境說明了為什麼其他預算不夠：harness 錯誤會讓 `error_count` 加一，但只要中間成功執行一個 cell 就歸零，所以錯誤和成功 cell 交替出現時，`max_retries` 永遠用不完。同樣地，工具呼叫會讓純文字計數歸零。
@@ -111,10 +113,10 @@ NOOA 有偵測它的檢查（`REPLPolicyValidator`，錯誤碼 E303），但 `Un
 
 ## 沒有驗證的部分
 
-- **模型在 cell 裡自己定義的生成函式**。CodeAct 的說明會教模型在 cell 裡用 `@strategy(CodeActStrategy())` 定義子任務，這些巢狀迴圈用的是預設設定，也就是沒有 `max_iterations`。它們在 `await` 處執行，推測外層的 `cell_timeout` 能切斷，但沒有測。
+- **模型在 cell 裡自己定義的生成函式**。CodeAct 的說明會教模型在 cell 裡用 `@strategy(CodeActStrategy())` 定義子任務，這些巢狀迴圈用的是預設設定，也就是沒有 `max_iterations`。呼叫 agent 既有的生成方法已經測過（`nestedslow`，外層的 `cell_timeout` 能切斷），但 cell 裡新定義的生成函式沒有測，推測相同。
 - **cell 啟動的執行緒或子行程**。殺掉子行程不會連帶殺掉它啟動的其他行程。如果 agent 有 shell 工具，需要用行程群組或容器來清理。
 - **端點層的重試**。所有情境都關掉了 `RetryConfig` 的重試。預設值是每次請求先重試 3 次並退避，會讓 API 錯誤情境的耗時變長，但不影響是否終止（讀碼得知）。
-- **真實模型**。真實模型的行為是上面幾種的混合，沒有用真實模型跑過。
+- **真實模型只跑過小模型**。三個 1B 到 3B 的模型共 75 次執行，設定是 `max_iterations=20`、`cell_timeout=60`、預設的 loop guard，全部由迴圈自己的機制結束，沒有用到行程層的牆鐘限制（[results/models/](../results/models/README.md)）。也就是說，行程層的限制在真實模型上沒有被觸發過，它的效果只有腳本化情境的證據。
 - **殺掉行程的代價**。行程被殺掉後，agent 的記憶體狀態和事件歷史都會消失。要保留就必須在執行過程中另外寫到磁碟，這部分沒有處理。
 
 ## 重現

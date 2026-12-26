@@ -73,6 +73,9 @@
 | B25 | `while True` 且沒有出口的 cell | 驗證前預期會被 AST 檢查（E303）擋下 | `code_validator.py:1495` | 已驗證（`infiniteloop`）：**沒有被擋下，行程卡死** |
 | B26 | 模型伺服器長時間不回應 | 預期 `read_timeout` 會切斷 | `http_config.py` | 已驗證（`slowserver`）：**`read_timeout` 沒有切斷，`request_timeout` 有** |
 | B27 | 阻塞呼叫（`time.sleep`）的檢查 | 預期一律擋下 | `code_validator.py:1320` | 已驗證（`astcheck`）：**和 `import` 寫在同一個 cell 時沒有被擋下** |
+| B28 | cell 呼叫正在生成的方法自己（`self.summarize()`） | 執行前擋下（E004），當成 cell 錯誤回饋 | `code_validator.py:407`、`actor.py:1658` | 已驗證（`nested`） |
+| B29 | cell 呼叫 agent 的另一個生成方法（`self.lookup()`） | 驗證前未列入：在 cell 裡開始第二個 CodeAct session（巢狀呼叫），它的回傳值成為 cell 裡的值 | `codeact.py:1096` | 已驗證（`nested`） |
+| B30 | 巢狀呼叫一直不回傳 | 外層 cell 的 `cell_timeout` 到時，巢狀呼叫一起被取消 | `codeact.py:3519` | 已驗證（`nestedslow`） |
 
 ### 驗證過程中的觀察
 
@@ -87,7 +90,7 @@
 | B14 | 連續 3 次 HTTP 500 後結束。`iteration` 全程是 0，API 錯誤不算回合，只受 `api_errors` 限制。錯誤訊息寫「after 3 retries」，實際是 3 次嘗試 |
 | B12、B8 | `ResultValidationLimitExceeded` 和 `LoopDetectedError` 結束時，最後一個 `AfterTurn` 的 `is_final` 是 `False`。依賴 `is_final` 判斷生成是否結束的監聽程式會漏掉這兩種情況 |
 
-### 第二、三批的觀察（B15 到 B27）
+### 第二、三批與之後的觀察（B15 到 B30）
 
 | 分支 | 觀察 |
 |---|---|
@@ -101,10 +104,15 @@
 | B27 | `import time` 和 `time.sleep(1)` 寫在同一個 cell 時沒有被擋下，睡了 1 秒；下一個 cell 的 `time.sleep(1)` 才被擋下。檢查是拿名稱去 session 裡找模組，而檢查發生在 `import` 執行之前。先前的紀錄顯示同一個 cell 會被擋下，是因為當時 agent 所在的模組本來就匯入了 `time` |
 | B21 | **定義 class 沒有被擋下**（`class Helper: pass` 正常執行）。原始碼註解寫 REPL 規則包含「no classes」，但實際沒有這項檢查 |
 | B22 | 空回應且 `finish_reason=stop`：走純文字分支，`text_only+1`，`error_count` 不變。空回應且 `finish_reason=tool_calls`（但沒有工具呼叫）：才走空回應分支，`error_count+1`，而且 `iteration` 不增加 |
+| B28 | `report = await self.summarize(items)` 得到 `RestrictedCodeError: calling self.summarize() is forbidden - this would cause infinite recursion`，沒有執行。只有「正在生成的那個方法」被禁止，其他生成方法不受限 |
+| B29 | `await self.lookup('pear')` 在 cell 裡開始一個新的 session（有自己的 prefill cell 和回合），一個回合後回傳 `Price`，外層 cell 拿到這個值繼續執行。巢狀呼叫用自己的回合計數，不佔用外層的 `max_iterations`（外層結束時 `iteration=3`，整次執行共 4 個回合） |
+| B30 | 設定 `cell_timeout=1.0`，巢狀呼叫裡的 cell 等待 30 秒。1.0 秒時外層 cell 回報 `TimeoutError`，巢狀 session 的 cell 狀態是 `CANCELLED`，外層下一回合正常繼續 |
 
 ### 兩個會讓行程卡住的情況（B24、B25）
 
 這兩項是驗證過程中才發現的，都和問題 Q2（迴圈能不能保證終止）直接相關。
+
+B28 到 B30 是跑真實模型時才發現的：qwen2.5 3B 在 `summarize` 任務裡，會用 `await self.lookup(item)` 去問另一個生成方法，而不是直接呼叫 `self.price()`（25 次執行裡有 2 次，共 8 次呼叫）。每一次都是一個新的 LLM session，數字見 [results/models/](../results/models/README.md)。除了巢狀 session 自己的回合上限，外層 cell 的 `cell_timeout` 是它唯一的時間限制；`cell_timeout` 沒有設定時（預設值），外層會一直等到巢狀呼叫自己結束。
 
 **B24：`cell_timeout` 只能中斷會 `await` 的程式碼。** `celltimeout` 情境設定 `cell_timeout=1.0`，第二個 cell 是一個不含 `await` 的 4 秒忙碌迴圈。它跑滿 4 秒，狀態是 `COMPLETE`，沒有逾時錯誤。原因是 cell 在事件迴圈所在的執行緒內執行，逾時用 `asyncio.timeout` 實作，只有在 `await` 處才能取消。
 
@@ -125,7 +133,8 @@ Q2 的完整答案（建議設定、每種行為的結束紀錄、B26 的細節�
 | 項目 | 來源 |
 |---|---|
 | 是否完成、答案是否正確 | `completed`、`correct` |
-| LLM 回合數 | `llm_turns`（`BeforeTurn` 事件數） |
+| LLM 回合數 | `llm_turns`（`BeforeTurn` 事件數，包含巢狀呼叫的回合） |
+| 巢狀呼叫 | `nested_calls`、`nested_turns`（cell 呼叫另一個生成方法的次數，以及這些呼叫用掉的回合數） |
 | 執行的 cell 數 | `model_cells`（第一個回合開始後的 `PythonOutput` 事件數） |
 | 觸發的分支 | `branches`（從事件內容分類）和 `harness`（NOOA 自己的計數器） |
 | 結束原因 | `ended_by`：`return`，或例外的類型 |
@@ -141,7 +150,7 @@ Q2 的完整答案（建議設定、每種行為的結束紀錄、B26 的細節�
 
 | 問題 | 通過條件 |
 |---|---|
-| Q1 | 涵蓋表 B1 到 B27 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
+| Q1 | 涵蓋表 B1 到 B30 全部有執行紀錄，且和預期一致。不一致的項目要有說明和對應的 issue |
 | Q2 | 提出一組建議設定，並用腳本化情境證明：在該設定下，每一種「永不回傳」的模型行為都會在有限回合內結束 |
 | Q3 | 至少 3 個不同的本機模型、每個任務至少 5 次，有完成率和回合數 |
 | Q4 | 有各修復分支的觸發次數統計 |
@@ -151,6 +160,7 @@ Q2 的完整答案（建議設定、每種行為的結束紀錄、B26 的細節�
 
 - **會卡死行程的 cell**。`infiniteloop` 情境一定要搭配 `--watchdog` 執行（預設 300 秒，建議設 10）。用真實模型執行時 watchdog 也是開著的。
 - **腳本 patch 了 NOOA 內部類別**。NOOA 升級後可能失效，所以版本固定在一個 commit。
+- **腳本的輸出不能讓模型看到**。NOOA 在 cell 執行期間會把 `sys.stdout` 的內容收集起來回饋給模型。巢狀呼叫的事件發生在 cell 裡，早期版本的腳本用 `print` 輸出，結果這些事件紀錄混進了模型看到的 cell 輸出。現在改成直接寫到行程原本的 stdout。受影響的那一批真實模型紀錄已經捨棄重跑。
 - **假伺服器的回覆格式是我們自己寫的**，不保證和每個真實後端完全相同。第二層驗證用來補這一點。
 - **本機模型的輸出不固定**，單次結果不能當結論。
 - **論文沒有讀到**。分析只根據原始碼和 repo 內的文件，論文（arXiv 2607.20709）的內容未納入。

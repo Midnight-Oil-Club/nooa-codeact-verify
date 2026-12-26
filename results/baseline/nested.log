@@ -1,0 +1,53 @@
+mode=nested  model=fake-nested
+expected result: Report(total=60, count=3)
+
+[  0.14s] session   max_iterations=20 max_retries=3 loop_guard=off
+[  0.14s] Task      ## Task: summarize Add up the prices of the items with self.price() and report the total and the co…
+[  0.14s] ToolCallE execute_python({'code': '# Inspecting inputs for summarize().\nprint(f"Task: summarize()")\nprint(f"\\nitems ({type(items)._…)
+[  0.14s]   update  tool result -> RUNNING: status: accepted
+[  0.15s]   update  tool result -> COMPLETE: status: accepted
+[  0.15s] PythonOut Out[1] status=COMPLETE stdout='Task: summarize() items (list): [\'apple\', \'pear\', \'plum\'] Return type: class Report(BaseModel): """Total pric…'
+[  0.15s] BeforeTur turn 1 begins   [iteration=0 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.17s] LiveConte content='[live context snapshot; refreshed at least every 5 turns of the visible history so the conversation stays appe…
+[  0.30s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.30s] ToolCallE execute_python({'code': 'report = await self.summarize(items)'})
+[  0.30s]   update  tool result -> RUNNING: status: accepted
+[  0.30s]   update  tool result -> ERROR: status: accepted
+[  0.30s] PythonOut Out[2] status=ERROR error='RestrictedCodeError: Cell In[2], line 1 report = await self.summarize(items) ^ calling self.summarize() is fo…'
+[  0.30s] AfterTurn turn 1 ends: final=False success=False exception=None
+[  0.30s] BeforeTur turn 2 begins   [iteration=1 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.33s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.33s] ToolCallE execute_python({'code': "pear = await self.lookup('pear')\nprint(pear)"})
+[  0.33s]   update  tool result -> RUNNING: status: accepted
+[  0.33s] ┆ session   max_iterations=20 max_retries=3 loop_guard=off
+[  0.33s] ┆ Task      ## Task: lookup Report the price of the item, using self.price(). You are executing `lookup` — code…
+[  0.33s] ┆ ToolCallE execute_python({'code': '# Inspecting inputs for lookup().\nprint(f"Task: lookup()")\nprint(f"\\nitem ({type(item).__name__}…)
+[  0.33s] ┆   update  tool result -> RUNNING: status: accepted
+[  0.33s] ┆   update  tool result -> COMPLETE: status: accepted
+[  0.33s] ┆ PythonOut Out[1] status=COMPLETE stdout='Task: lookup() item (str): \'pear\' Return type: class Price(BaseModel): """One item and its price.""" item: st…'
+[  0.34s] ┆ BeforeTur turn 1 begins
+[  0.36s] ┆ LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.36s] ┆ ToolCallE execute_python({'code': 'return_result(Price(item=item, price=self.price(item)))'})
+[  0.36s] ┆   update  tool result -> RUNNING: status: accepted
+[  0.36s] ┆   update  tool result -> COMPLETE: status: accepted
+[  0.36s] ┆ PythonOut Out[2] status=COMPLETE value="item='pear' price=20"
+[  0.36s] ┆ ToolCallE return_result({'result': {'item': 'pear', 'price': 20}}) -> COMPLETE: Result accepted (inline).
+[  0.36s] ┆ AfterTurn turn 1 ends: final=True success=True exception=None
+[  0.37s]   update  tool result -> COMPLETE: status: accepted
+[  0.37s] PythonOut Out[3] status=COMPLETE stdout="item='pear' price=20"
+[  0.37s] AfterTurn turn 2 ends: final=False success=False exception=None
+[  0.37s] BeforeTur turn 3 begins   [iteration=2 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0]
+[  0.39s] LLMRespon finish_reason=tool_calls tool_calls=1
+[  0.39s] ToolCallE execute_python({'code': "total = self.price('apple') + pear.price + self.price('plum')\nreturn_result(Report(total=total, co…)
+[  0.39s]   update  tool result -> RUNNING: status: accepted
+[  0.39s]   update  tool result -> COMPLETE: status: accepted
+[  0.39s] PythonOut Out[4] status=COMPLETE value='total=60 count=3'
+[  0.39s] ToolCallE return_result({'result': {'total': 60, 'count': 3}}) -> COMPLETE: Result accepted (inline).
+[  0.39s] AfterTurn turn 3 ends: final=True success=True exception=None
+
+── summary ──
+outcome:        returned Report(total=60, count=3)  (correct)
+LLM turns:      4
+nested calls:   1 (1 of the LLM turns were theirs)
+cells executed: 6 (includes prefill cells)
+final counters: iteration=3 error_count=0/3 text_only=0 result_errors=0 api_errors=0 length_recoveries=0

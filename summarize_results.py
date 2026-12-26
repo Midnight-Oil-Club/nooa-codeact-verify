@@ -3,7 +3,8 @@
     python summarize_results.py results/models/*.jsonl
 
 Prints how many runs were correct per model and task, how the other runs
-ended, and how often each recovery branch was taken. Stdlib only.
+ended, how many turns and seconds a run took, and how often each recovery
+branch was taken. Stdlib only.
 """
 
 from __future__ import annotations
@@ -42,28 +43,49 @@ def _table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
+def _nested(runs: list[dict]) -> str:
+    """Nested generation calls in these runs; records made before the field existed give "–"."""
+    known = [run["nested_calls"] for run in runs if run.get("nested_calls") is not None]
+    return str(sum(known)) if known else "–"
+
+
+def _outcome_cells(runs: list[dict]) -> list[str]:
+    correct = sum(1 for run in runs if run["correct"])
+    wrong = sum(1 for run in runs if run["completed"] and not run["correct"])
+    ended = Counter(run["ended_by"] for run in runs if not run["completed"])
+    return [
+        str(len(runs)),
+        f"{correct} ({100 * correct / len(runs):.0f}%)",
+        str(wrong),
+        ", ".join(f"{name} ×{count}" for name, count in sorted(ended.items())) or "–",
+        _median([run["llm_turns"] for run in runs]),
+        _median([run["seconds"] for run in runs]),
+    ]
+
+
+_OUTCOME_HEADER = ["Runs", "Correct", "Wrong answer", "Ended without a result",
+                   "Median turns", "Median seconds"]
+
+
 def outcomes(records: list[dict]) -> str:
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for record in records:
         groups[(record["model"], record["task"])].append(record)
+    rows = [[model, task, *_outcome_cells(runs), _nested(runs)]
+            for (model, task), runs in sorted(groups.items())]
+    return _table(["Model", "Task", *_OUTCOME_HEADER, "Nested calls"], rows)
+
+
+def per_model(records: list[dict]) -> str:
+    """All runs of a model taken together."""
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for record in records:
+        groups[record["model"]].append(record)
     rows = []
-    for (model, task), runs in sorted(groups.items()):
-        correct = sum(1 for run in runs if run["correct"])
-        wrong = sum(1 for run in runs if run["completed"] and not run["correct"])
-        ended = Counter(run["ended_by"] for run in runs if not run["completed"])
-        rows.append([
-            model,
-            task,
-            str(len(runs)),
-            f"{correct} ({100 * correct / len(runs):.0f}%)",
-            str(wrong),
-            ", ".join(f"{name} ×{count}" for name, count in sorted(ended.items())) or "–",
-            _median([run["llm_turns"] for run in runs]),
-            _median([run["seconds"] for run in runs]),
-        ])
-    header = ["Model", "Task", "Runs", "Correct", "Wrong answer", "Ended without a result",
-              "Median turns", "Median seconds"]
-    return _table(header, rows)
+    for model, runs in sorted(groups.items()):
+        minutes = sum(run["seconds"] or 0 for run in runs) / 60
+        rows.append([model, *_outcome_cells(runs), f"{minutes:.0f}", _nested(runs)])
+    return _table(["Model", *_OUTCOME_HEADER, "Total minutes", "Nested calls"], rows)
 
 
 def matrix(records: list[dict]) -> str:
@@ -114,7 +136,9 @@ def main() -> int:
         print("no records", file=sys.stderr)
         return 1
     print(f"## Correct runs out of all runs\n\n{matrix(records)}\n")
-    print(f"## Outcomes\n\n{outcomes(records)}\n")
+    print(f"## Outcomes per model\n\n{per_model(records)}\n")
+    print(f"## Outcomes per model and task\n\n{outcomes(records)}\n")
+    print("Turns count every LLM turn of a run, those of nested generation calls included.\n")
     print("## Recovery branches taken (total over all runs)\n")
     print("Counted by verify_codeact.py from the events of each run.\n")
     print(counts(records, "branches") + "\n")

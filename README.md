@@ -15,8 +15,8 @@
 | 項目 | 狀態 |
 |---|---|
 | 原始碼分析（commit `158b835`） | 完成 |
-| 腳本化假 LLM 的 24 個情境 | 完成，涵蓋表 27 項中 26 項已驗證，紀錄在 [results/](results/) |
-| 真實本機模型 | **尚未執行**（[#1](https://github.com/Midnight-Oil-Club/nooa-codeact-verify/issues/1)） |
+| 腳本化假 LLM 的 26 個情境 | 完成，涵蓋表 30 項中 29 項已驗證，紀錄在 [results/](results/) |
+| 真實本機模型 | 3 個模型（1B 到 3B）× 5 個任務 × 5 次已完成，答對率 0% 到 16%，見 [results/models/](results/models/README.md) |
 | 保證終止的建議設定 | 完成，見 [docs/termination.md](docs/termination.md) |
 | 5 個任務、重複執行、JSON 紀錄與彙整 | 完成，用腳本化情境驗證過（[results/records/](results/records/)） |
 
@@ -29,9 +29,12 @@
 | `summarize_results.py` | 把 JSON 紀錄彙整成 Markdown 表格。只用標準函式庫 |
 | `fake_llm_server.py` | OpenAI 相容的腳本化伺服器。它不是模型，每個情境是一串固定的回覆，用來穩定地觸發迴圈的各個分支 |
 | `guard.py` | 在子行程執行一個函式，超過牆鐘時間就殺掉。只用標準函式庫 |
+| `run_llamacpp.sh` | 用 llama.cpp 的 `llama-server` 載入一個 GGUF 模型，跑完全部任務。中斷後重新執行會從缺的地方接續 |
+| `llama_speed.py` | 從 `llama-server` 的 log 算出 prompt 處理和生成的速度（token/秒） |
 | `results/baseline/` | 所有腳本化情境的完整輸出 |
 | `results/termination/` | 建議設定下，每種「永不回傳」行為的結束紀錄 |
 | `results/records/` | 腳本化情境的 JSON 紀錄和彙整結果，用來檢查紀錄功能本身 |
+| `results/models/` | 真實本機模型的紀錄、log 和比較，說明在 [results/models/README.md](results/models/README.md) |
 | `docs/` | 驗證計劃與 PoC 計劃 |
 
 ## 安裝
@@ -93,12 +96,22 @@ python summarize_results.py results/models/*.jsonl
 | `model`、`task`、`run`、`profile`、`started_at` | 這次執行是什麼 |
 | `completed`、`correct` | 有沒有回傳結果、結果是否等於正確答案 |
 | `ended_by`、`detail` | `return`，或結束時的例外類型；回傳值或例外訊息 |
-| `llm_turns`、`model_cells`、`prefill_cells`、`seconds` | 回合數、模型執行的 cell 數、NOOA 自動執行的 cell 數、耗時 |
-| `counters` | 結束時的計數器 |
+| `max_tokens` | 每次回覆的輸出上限 |
+| `llm_turns`、`model_cells`、`prefill_cells`、`seconds` | 回合數、模型執行的 cell 數、NOOA 自動執行的 cell 數、耗時。回合數和 cell 數包含巢狀呼叫的部分 |
+| `nested_calls`、`nested_turns` | cell 呼叫 agent 另一個生成方法的次數，以及這些巢狀呼叫用掉的回合數 |
+| `counters` | 結束時的計數器（被測試的那個呼叫的，不含巢狀呼叫） |
 | `branches` | 腳本從事件算出的分支次數，例如 `cell_exception`、`text_only`、`truncated`、`result_invalid` |
 | `harness` | NOOA 自己的計數器（例如它替模型修正輸出的次數），原樣記錄，沒有逐項驗證含義 |
 
-`summarize_results.py` 輸出四張表：每個模型在每個任務的正確次數、結束方式與回合數中位數、分支次數、NOOA 計數器。
+`summarize_results.py` 輸出五張表：每個模型在每個任務的正確次數、每個模型的整體結果、每個「模型 × 任務」的結束方式與回合數中位數、分支次數、NOOA 計數器。
+
+用 llama.cpp 時可以直接跑整批（細節見 [results/models/README.md](results/models/README.md)）：
+
+```bash
+LLAMA_SERVER=/path/to/llama-server MAX_TOKENS=1024 \
+    ./run_llamacpp.sh <名稱> <模型.gguf> 5 900
+python llama_speed.py results/models/*/server.log
+```
 
 ### 用腳本化假伺服器（不需要模型）
 
@@ -115,6 +128,7 @@ python verify_codeact.py --scenario branches
 | 預算用完而結束 | `textonly`、`retrylimit`、`badresult`、`truncated`、`apierror` |
 | 工具呼叫與完成路徑 | `multicall`、`inlinereturn`、`explicitreturn`、`fenced`、`empty` |
 | 防護機制 | `repeatok`、`celltimeout`、`astcheck` |
+| cell 呼叫其他生成方法 | `nested`、`nestedslow` |
 | 會卡死行程 | `infiniteloop`（請加 `--watchdog 10`） |
 | 其他永不回傳的行為 | `busywork`、`alternating`、`emptyforever`、`slowcell`、`slowserver`（搭配 `--profile recommended`） |
 | 檢查任務與紀錄 | `solve`（搭配 `--task`，每個任務的正確解法）、`wronganswer`（型別正確但數值錯誤） |
@@ -123,7 +137,7 @@ python verify_codeact.py --scenario branches
 
 ## 已驗證的結果
 
-以下都來自腳本化假伺服器（真正的 HTTP 請求經過 LiteLLM），不是真實模型。完整輸出在 [results/baseline/](results/baseline/)。
+除了最後的「真實本機模型」一節，以下都來自腳本化假伺服器（真正的 HTTP 請求經過 LiteLLM），不是真實模型。完整輸出在 [results/baseline/](results/baseline/)。
 
 | 情境 | 結果 | 說明 |
 |---|---|---|
@@ -185,6 +199,28 @@ python verify_codeact.py --scenario branches
 ### 重要發現：預設設定下迴圈可能不會停
 
 `CodeActConfig` 的預設值是 `max_iterations=None`、`loop_guard=None`，而且 cell 內的例外不計入 `max_retries`。所以模型如果一直寫出會報錯的程式碼、又不呼叫 `return_result`，迴圈本身沒有終止條件。`nonstop` 情境證實了前半段（8 個失敗 cell 後 `error_count` 仍是 0）。上面五個終止條件擋的都是別種行為，沒有一個會被「不斷執行失敗的 cell」觸發。使用時請明確設定 `max_iterations`，並考慮開啟 `loop_guard`。
+
+### 真實本機模型：1B 到 3B 的模型不夠用
+
+三個模型在 llama.cpp（4 核心 CPU，沒有 GPU）上各跑 25 次：
+
+| | llama3.2 1B | granite-4.0-micro 3B | qwen2.5 3B |
+|---|---|---|---|
+| 答對 | 0/25 | 4/25 | 4/25 |
+| 回傳了錯誤的答案 | 12 | 21 | 2 |
+| 沒有回傳結果就結束 | 13 | 0 | 19 |
+| 回合數中位數 | 4 | 2 | 11 |
+| 每次執行秒數中位數 | 23.6 | 12.1 | 169.7 |
+| 產生回覆的速度（token/s） | 23.1 | 13.6 | 10.8 |
+
+每格只有 5 次執行，單一任務的數字波動很大。環境、每個模型的失敗方式和限制見 [results/models/README.md](results/models/README.md)。
+
+從這批執行看到的兩件事：
+
+- **`return_result` 只檢查型別。** granite 的 25 次全部「成功」回傳，其中 21 次的數值是錯的。NOOA 不會知道答案錯了，要靠呼叫端自己驗證。
+- **模型會在 cell 裡呼叫 agent 的其他生成方法。** qwen2.5 3B 用 `await self.lookup(item)` 開始巢狀的 CodeAct session，8 次呼叫用掉 21 個回合。巢狀 session 的回合不計入外層的 `max_iterations`，外層 cell 的 `cell_timeout` 是它唯一的時間限制。腳本化的驗證是 `nested`、`nestedslow` 兩個情境（涵蓋表 B28 到 B30）。
+
+75 次執行都由迴圈自己的機制結束（loop guard、純文字上限、迭代上限等），沒有用到行程層的牆鐘限制。
 
 ## 安全提醒
 

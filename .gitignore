@@ -1,6 +1,9 @@
 .venv/
 __pycache__/
 *.pyc
-run.log
-server.log
+/run.log
+/server.log
 .nooa/
+
+# llama-server output: large, and it holds local paths
+results/models/*/server.log
