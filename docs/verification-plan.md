@@ -112,7 +112,7 @@
 
 這兩項是驗證過程中才發現的，都和問題 Q2（迴圈能不能保證終止）直接相關。
 
-B28 到 B30 是跑真實模型時才發現的：qwen2.5 3B 在 `summarize` 任務裡，會用 `await self.lookup(item)` 去問另一個生成方法，而不是直接呼叫 `self.price()`（25 次執行裡有 2 次，共 8 次呼叫）。每一次都是一個新的 LLM session，數字見 [results/models/](../results/models/README.md)。除了巢狀 session 自己的回合上限，外層 cell 的 `cell_timeout` 是它唯一的時間限制；`cell_timeout` 沒有設定時（預設值），外層會一直等到巢狀呼叫自己結束。
+B28 到 B30 是跑真實模型時才發現的：qwen2.5 3B 在 `summarize` 任務裡，會用 `await self.lookup(item)` 去問另一個生成方法，而不是直接呼叫 `self.price()`（25 次執行裡有 2 次，共 8 次呼叫；qwen2.5 7B 在 `order` 任務也出現 1 次，同樣是 8 次呼叫）。每一次都是一個新的 LLM session，數字見 [results/models/](../results/models/README.md)。除了巢狀 session 自己的回合上限，外層 cell 的 `cell_timeout` 是它唯一的時間限制；`cell_timeout` 沒有設定時（預設值），外層會一直等到巢狀呼叫自己結束。
 
 **B24：`cell_timeout` 只能中斷會 `await` 的程式碼。** `celltimeout` 情境設定 `cell_timeout=1.0`，第二個 cell 是一個不含 `await` 的 4 秒忙碌迴圈。它跑滿 4 秒，狀態是 `COMPLETE`，沒有逾時錯誤。原因是 cell 在事件迴圈所在的執行緒內執行，逾時用 `asyncio.timeout` 實作，只有在 `await` 處才能取消。
 

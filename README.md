@@ -16,7 +16,7 @@
 |---|---|
 | 原始碼分析（commit `158b835`） | 完成 |
 | 腳本化假 LLM 的 26 個情境 | 完成，涵蓋表 30 項中 29 項已驗證，紀錄在 [results/](results/) |
-| 真實本機模型 | 3 個模型（1B 到 3B）× 5 個任務 × 5 次已完成，答對率 0% 到 16%，見 [results/models/](results/models/README.md) |
+| 真實本機模型 | 4 個模型 × 5 個任務 × 5 次已完成：qwen2.5 7B 答對 80%，1B 到 3B 的三個模型 0% 到 16%，見 [results/models/](results/models/README.md) |
 | 保證終止的建議設定 | 完成，見 [docs/termination.md](docs/termination.md) |
 | 5 個任務、重複執行、JSON 紀錄與彙整 | 完成，用腳本化情境驗證過（[results/records/](results/records/)） |
 
@@ -200,27 +200,27 @@ python verify_codeact.py --scenario branches
 
 `CodeActConfig` 的預設值是 `max_iterations=None`、`loop_guard=None`，而且 cell 內的例外不計入 `max_retries`。所以模型如果一直寫出會報錯的程式碼、又不呼叫 `return_result`，迴圈本身沒有終止條件。`nonstop` 情境證實了前半段（8 個失敗 cell 後 `error_count` 仍是 0）。上面五個終止條件擋的都是別種行為，沒有一個會被「不斷執行失敗的 cell」觸發。使用時請明確設定 `max_iterations`，並考慮開啟 `loop_guard`。
 
-### 真實本機模型：1B 到 3B 的模型不夠用
+### 真實本機模型：7B 答對 80%，1B 到 3B 不夠用
 
-三個模型在 llama.cpp（4 核心 CPU，沒有 GPU）上各跑 25 次：
+四個模型在 llama.cpp（4 核心 CPU，沒有 GPU）上各跑 25 次：
 
-| | llama3.2 1B | granite-4.0-micro 3B | qwen2.5 3B |
-|---|---|---|---|
-| 答對 | 0/25 | 4/25 | 4/25 |
-| 回傳了錯誤的答案 | 12 | 21 | 2 |
-| 沒有回傳結果就結束 | 13 | 0 | 19 |
-| 回合數中位數 | 4 | 2 | 11 |
-| 每次執行秒數中位數 | 23.6 | 12.1 | 169.7 |
-| 產生回覆的速度（token/s） | 23.1 | 13.6 | 10.8 |
+| | llama3.2 1B | granite-4.0-micro 3B | qwen2.5 3B | qwen2.5 7B |
+|---|---|---|---|---|
+| 答對 | 0/25 | 4/25 | 4/25 | 20/25 |
+| 回傳了錯誤的答案 | 12 | 21 | 2 | 3 |
+| 沒有回傳結果就結束 | 13 | 0 | 19 | 2 |
+| 回合數中位數 | 4 | 2 | 11 | 3 |
+| 每次執行秒數中位數 | 23.6 | 12.1 | 169.7 | 42.5 |
+| 產生回覆的速度（token/s） | 23.1 | 13.6 | 10.8 | 5.4 |
 
-每格只有 5 次執行，單一任務的數字波動很大。環境、每個模型的失敗方式和限制見 [results/models/README.md](results/models/README.md)。
+80% 剛好在採用門檻上，但只有一個模型達到，而且 25 次的樣本很小（95% 信賴區間約 61% 到 91%）。每格只有 5 次執行，單一任務的數字波動很大。環境、每個模型的失敗方式和限制見 [results/models/README.md](results/models/README.md)。
 
 從這批執行看到的兩件事：
 
 - **`return_result` 只檢查型別。** granite 的 25 次全部「成功」回傳，其中 21 次的數值是錯的。NOOA 不會知道答案錯了，要靠呼叫端自己驗證。
-- **模型會在 cell 裡呼叫 agent 的其他生成方法。** qwen2.5 3B 用 `await self.lookup(item)` 開始巢狀的 CodeAct session，8 次呼叫用掉 21 個回合。巢狀 session 的回合不計入外層的 `max_iterations`，外層 cell 的 `cell_timeout` 是它唯一的時間限制。腳本化的驗證是 `nested`、`nestedslow` 兩個情境（涵蓋表 B28 到 B30）。
+- **模型會在 cell 裡呼叫 agent 的其他生成方法。** 兩個 qwen2.5 模型都用 `await self.lookup(item)` 開始巢狀的 CodeAct session（3B 和 7B 各 8 次呼叫，用掉 21 和 10 個回合）。巢狀 session 的回合不計入外層的 `max_iterations`，外層 cell 的 `cell_timeout` 是它唯一的時間限制。腳本化的驗證是 `nested`、`nestedslow` 兩個情境（涵蓋表 B28 到 B30）。
 
-75 次執行都由迴圈自己的機制結束（loop guard、純文字上限、迭代上限等），沒有用到行程層的牆鐘限制。
+100 次執行都由迴圈自己的機制結束（loop guard、純文字上限、迭代上限等），沒有用到行程層的牆鐘限制。
 
 ## 安全提醒
 
