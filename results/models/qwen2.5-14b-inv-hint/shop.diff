@@ -1,0 +1,13 @@
+diff --git a/shop.py b/shop.py
+index 6ac8445..fd304fa 100644
+--- a/shop.py
++++ b/shop.py
+@@ -84,7 +84,7 @@ def make_agent_class(config: CodeActConfig) -> type[Agent]:
+ 
+         @strategy(CodeActStrategy(config=config))
+         async def inventory(self, items: list[str]) -> Inventory:
+-            """For each item multiply self.price() by self.stock(). Report the sum as value, and the items whose stock is 0 as out_of_stock, in the order given."""
++            """For each item multiply self.price() by self.stock(). self.stock() returns 0 for an item that has run out; it does not raise. Report the sum as value, and the items whose stock is 0 as out_of_stock, in the order given."""
+             ...
+ 
+         @strategy(CodeActStrategy(config=config))

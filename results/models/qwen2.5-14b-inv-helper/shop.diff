@@ -1,0 +1,24 @@
+diff --git a/shop.py b/shop.py
+index 6ac8445..9a4eaf4 100644
+--- a/shop.py
++++ b/shop.py
+@@ -72,6 +72,10 @@ def make_agent_class(config: CodeActConfig) -> type[Agent]:
+             """How many of one item are on hand."""
+             return STOCK[item]
+ 
++        def is_out_of_stock(self, item: str) -> bool:
++            """True if the item has run out (its stock is 0)."""
++            return STOCK[item] == 0
++
+         @strategy(CodeActStrategy(config=config))
+         async def lookup(self, item: str) -> Price:
+             """Report the price of the item, using self.price()."""
+@@ -84,7 +88,7 @@ def make_agent_class(config: CodeActConfig) -> type[Agent]:
+ 
+         @strategy(CodeActStrategy(config=config))
+         async def inventory(self, items: list[str]) -> Inventory:
+-            """For each item multiply self.price() by self.stock(). Report the sum as value, and the items whose stock is 0 as out_of_stock, in the order given."""
++            """For each item multiply self.price() by self.stock(). Report the sum as value, and the items for which self.is_out_of_stock() is True as out_of_stock, in the order given."""
+             ...
+ 
+         @strategy(CodeActStrategy(config=config))
